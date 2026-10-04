@@ -1,0 +1,7 @@
+# Navigation-message words of PRN 1 received in the GNSS-SDR CTTC recording
+# (2013-04-04 06:23 GPS), as decoded by this receiver: subframes 1, 2, 3 of one
+# frame, ten 30-bit words each (hex, polarity corrected, parity bits included).
+# The ephemeris they carry must equal the IGS broadcast record PRN 1, IODE 11.
+subframe 1: 22c42d32 1dff899c 2c64003f 363bdf0c 3892501d 37e70fa9 209d7b7c 02d6da32 000007bd 3f91ec94
+subframe 2: 22c42d32 1dffaaf4 02c05d69 332c227e 1e4713fa 0055801e 37cdb0bd 3aaad7b9 3c99f72e 16da1550
+subframe 3: 22c42d32 1dffcb84 3ffb3b63 37e171bc 000409dc 0872de8a 05b30322 3370d3ce 3fea2a3d 3d3c5918

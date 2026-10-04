@@ -60,3 +60,45 @@ fn sp3_interpolation_reproduces_tabulated_points() {
     let d = norm(sub(p, mid.pos));
     assert!(d < 0.05, "{d}");
 }
+
+/// Real navigation words received from PRN 1 in the CTTC recording must pass
+/// the IS-GPS-200 parity check and decode to exactly the ephemeris that IGS
+/// stations logged for that satellite (same IODE): an end-to-end check of
+/// parity, bit positions, two's-complement handling and scale factors
+/// against data this code did not produce.
+#[test]
+fn real_words_decode_to_igs_broadcast_record() {
+    use softgps::navmsg::{check_word, decode_ephemeris, parse_subframe};
+    let text = include_str!("data/cttc_prn01_words.txt");
+    let mut sfs = Vec::new();
+    for line in text.lines().filter(|l| l.starts_with("subframe")) {
+        let words: Vec<u32> = line.split(':').nth(1).unwrap().split_whitespace().map(|h| u32::from_str_radix(h, 16).unwrap()).collect();
+        assert_eq!(words.len(), 10);
+        let bits: Vec<u8> = words.iter().flat_map(|w| (0..30).rev().map(move |b| ((w >> b) & 1) as u8)).collect();
+        let sf = parse_subframe(&bits).expect("TLM/HOW parity");
+        assert!(sf.all_ok(), "parity failure in {line}");
+        // every single-bit error in every word is detected
+        let (mut d29, mut d30) = (0, 0);
+        for w in &words {
+            for b in 0..30 {
+                assert!(check_word(w ^ (1 << b), d29, d30).is_none());
+            }
+            d29 = (w >> 1) & 1;
+            d30 = w & 1;
+        }
+        sfs.push(sf);
+    }
+    assert_eq!(sfs.iter().map(|s| s.id).collect::<Vec<_>>(), vec![1, 2, 3]);
+    let dec = decode_ephemeris(1, &sfs[0], &sfs[1], &sfs[2], 1500).expect("consistent IODE/IODC");
+    assert_eq!(dec.week, 1734);
+    assert_eq!(dec.iode, 11);
+    let refs = parse_rinex_nav(NAV);
+    let r = softgps::verify::find_reference(&dec, &refs).expect("IGS record with IODE 11");
+    let (lsb, field) = softgps::verify::compare_ephemeris(&dec, r);
+    // RINEX prints 12 significant digits, far finer than one LSB
+    assert!(lsb < 0.01, "largest difference {lsb} LSB in {field}");
+    assert_eq!(dec.iodc, r.iodc);
+    assert_eq!(dec.health, r.health);
+    // TOW of subframe 1: HOW count * 6 - 6 must be a multiple of 30 s
+    assert_eq!(sfs[0].start_time() % 30.0, 0.0);
+}

@@ -83,6 +83,8 @@ pub fn encode_word_zero_tail(d: u32, d29s: u32, d30s: u32) -> u32 {
 /// A subframe after parity checking.
 #[derive(Clone, Debug)]
 pub struct Subframe {
+    /// The ten 30-bit words as received (polarity already corrected).
+    pub raw: [u32; 10],
     /// Source data d1..d24 of each word (valid where `ok[i]`).
     pub data: [u32; 10],
     pub ok: [bool; 10],
@@ -170,6 +172,7 @@ pub fn parse_subframe(bits: &[u8]) -> Option<Subframe> {
         return None;
     }
     Some(Subframe {
+        raw: words,
         data,
         ok,
         id,

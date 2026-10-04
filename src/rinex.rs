@@ -186,7 +186,7 @@ mod tests {
         // A real excerpt of the IGS broadcast file brdc0940.13n (2013-04-04).
         let text = include_str!("../tests/data/brdc0940_excerpt.13n");
         let ephs = parse_rinex_nav(text);
-        assert_eq!(ephs.len(), 10);
+        assert_eq!(ephs.len(), 14);
         // " 1 13  4  4  8  0  0.0 1.312186941500D-05 3.410605131650D-12 ..."
         let e = ephs.iter().find(|e| e.prn == 1 && e.toc == 4.0 * 86_400.0 + 8.0 * 3600.0).unwrap();
         assert_eq!(e.af0, 1.312186941500e-5);

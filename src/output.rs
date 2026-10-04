@@ -296,6 +296,15 @@ pub fn write_all(dir: &Path, r: &RunResult, truth: Option<Geodetic>, extra: Vec<
                 ("bit_sync_votes", J::Arr(vec![J::n(c.bit_sync_votes.0 as f64), J::n(c.bit_sync_votes.1 as f64)])),
                 ("polarity_inverted", J::Bool(c.polarity_inverted)),
                 ("subframes", J::Arr(c.subframes.iter().map(|s| J::n(s.sf.id as f64)).collect())),
+                (
+                    "subframe_words_hex",
+                    J::Arr(
+                        c.subframes
+                            .iter()
+                            .map(|s| J::s(&s.sf.raw.iter().map(|w| format!("{w:08x}")).collect::<Vec<_>>().join(" ")))
+                            .collect(),
+                    ),
+                ),
                 ("parity_failures", J::n(c.parity_failures as f64)),
                 ("acq_xcorr_suspect_of", c.acq.xcorr_of.map(|p| J::n(p as f64)).unwrap_or(J::Null)),
                 ("rejected", c.rejected.as_ref().map(|r| J::s(r)).unwrap_or(J::Null)),
