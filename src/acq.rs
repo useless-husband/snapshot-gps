@@ -344,7 +344,11 @@ pub fn evaluate(prn: u8, grid: &[Vec<f32>], bins: &[f64], n: usize, fs: f64, cfg
 /// their decoded data duplicate the stronger satellite's.
 pub fn flag_cross_correlation(res: &mut [AcqResult], cfg: &AcqConfig) {
     let snr = |r: &AcqResult| (r.metric / cfg.noncoherent as f64 - 1.0).max(1e-6);
-    let strong: Vec<(u8, f64, f64)> = res.iter().filter(|r| r.detected).map(|r| (r.prn, snr(r), r.doppler)).collect();
+    let strong: Vec<(u8, f64, f64)> = res
+        .iter()
+        .filter(|r| r.detected)
+        .map(|r| (r.prn, snr(r), r.doppler))
+        .collect();
     for r in res.iter_mut().filter(|r| r.detected) {
         let me = snr(r);
         for (prn, s, dop) in &strong {
@@ -406,7 +410,7 @@ mod tests {
     fn gamma_tail_matches_closed_forms() {
         // k = 1 is the exponential distribution
         for x in [0.1, 1.0, 5.0, 20.0] {
-            assert!((gamma_q(1, x) - (-x as f64).exp()).abs() < 1e-14);
+            assert!((gamma_q(1, x) - (-x).exp()).abs() < 1e-14);
         }
         // k = 2: exp(-x)(1 + x)
         assert!((gamma_q(2, 3.0) - (-3.0f64).exp() * 4.0).abs() < 1e-14);

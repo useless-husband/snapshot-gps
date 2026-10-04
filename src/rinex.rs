@@ -123,15 +123,7 @@ pub fn parse_sp3(text: &str) -> Vec<Sp3Point> {
         if let Some(rest) = l.strip_prefix("* ") {
             let p: Vec<f64> = rest.split_whitespace().map(num).collect();
             if p.len() >= 6 {
-                sow = gps_week_sow(
-                    p[0] as i64,
-                    p[1] as i64,
-                    p[2] as i64,
-                    p[3] as i64,
-                    p[4] as i64,
-                    p[5],
-                )
-                .1;
+                sow = gps_week_sow(p[0] as i64, p[1] as i64, p[2] as i64, p[3] as i64, p[4] as i64, p[5]).1;
             }
         } else if l.starts_with("PG") && !sow.is_nan() {
             let prn = field(l, 2, 4).trim().parse::<u8>().unwrap_or(0);
@@ -188,7 +180,10 @@ mod tests {
         let ephs = parse_rinex_nav(text);
         assert_eq!(ephs.len(), 14);
         // " 1 13  4  4  8  0  0.0 1.312186941500D-05 3.410605131650D-12 ..."
-        let e = ephs.iter().find(|e| e.prn == 1 && e.toc == 4.0 * 86_400.0 + 8.0 * 3600.0).unwrap();
+        let e = ephs
+            .iter()
+            .find(|e| e.prn == 1 && e.toc == 4.0 * 86_400.0 + 8.0 * 3600.0)
+            .unwrap();
         assert_eq!(e.af0, 1.312186941500e-5);
         assert_eq!(e.af1, 3.410605131650e-12);
         assert_eq!(e.week, 1734);

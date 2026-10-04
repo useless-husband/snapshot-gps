@@ -33,11 +33,7 @@ pub fn geodetic_to_ecef(g: Geodetic) -> Vec3 {
     let (sl, cl) = g.lat.sin_cos();
     let (so, co) = g.lon.sin_cos();
     let n = WGS84_A / (1.0 - e2() * sl * sl).sqrt();
-    [
-        (n + g.h) * cl * co,
-        (n + g.h) * cl * so,
-        (n * (1.0 - e2()) + g.h) * sl,
-    ]
+    [(n + g.h) * cl * co, (n + g.h) * cl * so, (n * (1.0 - e2()) + g.h) * sl]
 }
 
 /// ECEF to geodetic. Fixed-point iteration on latitude (Bowring's starting
@@ -69,11 +65,7 @@ pub fn ecef_to_geodetic(r: Vec3) -> Geodetic {
 pub fn enu_matrix(g: Geodetic) -> [[f64; 3]; 3] {
     let (sl, cl) = g.lat.sin_cos();
     let (so, co) = g.lon.sin_cos();
-    [
-        [-so, co, 0.0],
-        [-sl * co, -sl * so, cl],
-        [cl * co, cl * so, sl],
-    ]
+    [[-so, co, 0.0], [-sl * co, -sl * so, cl], [cl * co, cl * so, sl]]
 }
 
 /// East, north, up of `r` relative to the reference point `r0`.

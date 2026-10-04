@@ -32,7 +32,12 @@ fn broadcast_orbits_match_igs_precise_orbits() {
             let eph = ephs
                 .iter()
                 .filter(|e| e.prn == prn)
-                .min_by(|a, b| wrap_week(a.toe - t).abs().partial_cmp(&wrap_week(b.toe - t).abs()).unwrap())
+                .min_by(|a, b| {
+                    wrap_week(a.toe - t)
+                        .abs()
+                        .partial_cmp(&wrap_week(b.toe - t).abs())
+                        .unwrap()
+                })
                 .unwrap();
             let (p, clk) = sp3_interpolate(&sp3, prn, t, 8).expect("sp3 coverage");
             let d = norm(sub(eph.position(t).pos, p));
@@ -41,7 +46,11 @@ fn broadcast_orbits_match_igs_precise_orbits() {
             // broadcast clock polynomial vs IGS clock: a few ns
             let dt = wrap_week(t - eph.toc);
             let poly = eph.af0 + eph.af1 * dt + eph.af2 * dt * dt;
-            assert!(((poly - clk) * C).abs() < 15.0, "PRN {prn}: clock {:.2} m", (poly - clk) * C);
+            assert!(
+                ((poly - clk) * C).abs() < 15.0,
+                "PRN {prn}: clock {:.2} m",
+                (poly - clk) * C
+            );
             checked += 1;
         }
     }
@@ -55,7 +64,11 @@ fn sp3_interpolation_reproduces_tabulated_points() {
     let sp3 = parse_sp3(SP3);
     let pts: Vec<_> = sp3.iter().filter(|p| p.prn == 11).cloned().collect();
     let mid = pts[pts.len() / 2];
-    let others: Vec<_> = sp3.iter().filter(|p| !(p.prn == 11 && p.sow == mid.sow)).cloned().collect();
+    let others: Vec<_> = sp3
+        .iter()
+        .filter(|p| !(p.prn == 11 && p.sow == mid.sow))
+        .cloned()
+        .collect();
     let (p, _) = sp3_interpolate(&others, 11, mid.sow, 8).unwrap();
     let d = norm(sub(p, mid.pos));
     assert!(d < 0.05, "{d}");
@@ -72,9 +85,18 @@ fn real_words_decode_to_igs_broadcast_record() {
     let text = include_str!("data/cttc_prn01_words.txt");
     let mut sfs = Vec::new();
     for line in text.lines().filter(|l| l.starts_with("subframe")) {
-        let words: Vec<u32> = line.split(':').nth(1).unwrap().split_whitespace().map(|h| u32::from_str_radix(h, 16).unwrap()).collect();
+        let words: Vec<u32> = line
+            .split(':')
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .map(|h| u32::from_str_radix(h, 16).unwrap())
+            .collect();
         assert_eq!(words.len(), 10);
-        let bits: Vec<u8> = words.iter().flat_map(|w| (0..30).rev().map(move |b| ((w >> b) & 1) as u8)).collect();
+        let bits: Vec<u8> = words
+            .iter()
+            .flat_map(|w| (0..30).rev().map(move |b| ((w >> b) & 1) as u8))
+            .collect();
         let sf = parse_subframe(&bits).expect("TLM/HOW parity");
         assert!(sf.all_ok(), "parity failure in {line}");
         // every single-bit error in every word is detected

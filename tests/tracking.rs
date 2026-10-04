@@ -3,7 +3,7 @@
 
 mod common;
 use common::*;
-use softgps::consts::{CHIP_RATE, C};
+use softgps::consts::{C, CHIP_RATE};
 use softgps::track::{track, TrackConfig, TrackStart};
 
 #[test]
@@ -46,15 +46,26 @@ fn tracking_lock_and_accuracy_across_cn0() {
         let mean = errs.iter().sum::<f64>() / errs.len() as f64;
         let rms = (errs.iter().map(|x| x * x).sum::<f64>() / errs.len() as f64).sqrt();
         let cos2 = after.iter().map(|e| e.cos2phi as f64).sum::<f64>() / after.len() as f64;
-        let pll_rms = (after.iter().map(|e| (e.pll_disc as f64).powi(2)).sum::<f64>() / after.len() as f64).sqrt() * 360.0;
+        let pll_rms =
+            (after.iter().map(|e| (e.pll_disc as f64).powi(2)).sum::<f64>() / after.len() as f64).sqrt() * 360.0;
         eprintln!("{cn0} dB-Hz: locked {:.1}%, C/N0 est {cn0_est:.1}, cos2phi {cos2:.2}, PLL disc rms {pll_rms:.1} deg, code error mean {mean:+.2} m rms {rms:.2} m", locked * 100.0);
-        report.push(format!("{cn0} dB-Hz: locked {:.1}%, C/N0 est {cn0_est:.1}, code error mean {mean:+.2} m rms {rms:.2} m", locked * 100.0));
+        report.push(format!(
+            "{cn0} dB-Hz: locked {:.1}%, C/N0 est {cn0_est:.1}, code error mean {mean:+.2} m rms {rms:.2} m",
+            locked * 100.0
+        ));
         // 33 dB-Hz is near the 1 ms Costas PLL threshold (3-sigma jitter of a
         // 15 Hz loop reaches the 15 degree rule of thumb around 31-32 dB-Hz)
         let need = if cn0 >= 35.0 { 0.95 } else { 0.8 };
-        assert!(locked > need, "seed {seed}: {cn0} dB-Hz locked only {:.1}%", locked * 100.0);
+        assert!(
+            locked > need,
+            "seed {seed}: {cn0} dB-Hz locked only {:.1}%",
+            locked * 100.0
+        );
         let tol = if cn0 >= 35.0 { 1.0 } else { 2.0 };
-        assert!((cn0_est - cn0).abs() < tol, "seed {seed}: C/N0 estimate {cn0_est:.1} vs {cn0}");
+        assert!(
+            (cn0_est - cn0).abs() < tol,
+            "seed {seed}: C/N0 estimate {cn0_est:.1} vs {cn0}"
+        );
         // DLL noise grows as C/N0 drops; ~1.3 m (1 sigma) at 45 dB-Hz with Bn = 1 Hz
         let max_rms = match cn0 as i32 {
             45 => 2.5,
@@ -83,5 +94,9 @@ fn hopeless_signal_is_dropped() {
     };
     let tr = track(&sig, start, &TrackConfig::default());
     let locked = tr.epochs.iter().filter(|e| e.locked).count();
-    assert!(locked < tr.epochs.len() / 10, "{locked} of {} locked at 15 dB-Hz", tr.epochs.len());
+    assert!(
+        locked < tr.epochs.len() / 10,
+        "{locked} of {} locked at 15 dB-Hz",
+        tr.epochs.len()
+    );
 }

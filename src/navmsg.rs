@@ -145,9 +145,7 @@ pub fn parse_subframe(bits: &[u8]) -> Option<Subframe> {
     assert!(bits.len() >= 300);
     let mut words = [0u32; 10];
     for (w, word) in words.iter_mut().enumerate() {
-        *word = bits[w * 30..w * 30 + 30]
-            .iter()
-            .fold(0u32, |a, b| (a << 1) | *b as u32);
+        *word = bits[w * 30..w * 30 + 30].iter().fold(0u32, |a, b| (a << 1) | *b as u32);
     }
     let mut data = [0u32; 10];
     let mut ok = [false; 10];

@@ -68,10 +68,7 @@ pub fn invert<const N: usize>(m: [[f64; N]; N]) -> Option<[[f64; N]; N]> {
     for (i, row) in inv.iter_mut().enumerate() {
         row[i] = 1.0;
     }
-    let scale = m
-        .iter()
-        .flat_map(|r| r.iter())
-        .fold(0.0f64, |acc, v| acc.max(v.abs()));
+    let scale = m.iter().flat_map(|r| r.iter()).fold(0.0f64, |acc, v| acc.max(v.abs()));
     for col in 0..N {
         let mut piv = col;
         for r in col + 1..N {
@@ -174,10 +171,7 @@ mod tests {
                 [1.0 + t, t * t, (t * 0.7).sin(), 1.0]
             })
             .collect();
-        let y: Vec<f64> = h
-            .iter()
-            .map(|r| (0..4).map(|k| r[k] * truth[k]).sum())
-            .collect();
+        let y: Vec<f64> = h.iter().map(|r| (0..4).map(|k| r[k] * truth[k]).sum()).collect();
         let (x, _) = least_squares4(&h, &y).unwrap();
         for k in 0..4 {
             assert!((x[k] - truth[k]).abs() < 1e-9);

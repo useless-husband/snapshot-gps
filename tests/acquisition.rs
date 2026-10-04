@@ -23,9 +23,17 @@ fn acquisition_accuracy_across_cn0() {
         let res = acquire(&sig, &all, &acq_cfg);
         for t in &truth {
             let r = res.iter().find(|r| r.prn == t.prn).unwrap();
-            assert!(r.detected, "seed {seed}: PRN {} at {cn0} dB-Hz not detected (metric {:.1} < {:.1})", t.prn, r.metric, r.threshold);
+            assert!(
+                r.detected,
+                "seed {seed}: PRN {} at {cn0} dB-Hz not detected (metric {:.1} < {:.1})",
+                t.prn, r.metric, r.threshold
+            );
             let df = (r.doppler - t.doppler).abs();
-            assert!(df <= acq_cfg.bin_hz, "seed {seed}: PRN {} Doppler off by {df:.0} Hz", t.prn);
+            assert!(
+                df <= acq_cfg.bin_hz,
+                "seed {seed}: PRN {} Doppler off by {df:.0} Hz",
+                t.prn
+            );
             // code_start = samples until the next code period begins
             let est_phase = 1023.0 - r.code_start as f64 * CHIP_RATE / fs;
             let dc = chip_diff(est_phase, t.code_phase).abs();
@@ -33,7 +41,10 @@ fn acquisition_accuracy_across_cn0() {
         }
         // A detection of an absent PRN must be a cross-correlation side lobe
         // of a strong satellite and be flagged as such; none may be unexplained.
-        for r in res.iter().filter(|r| r.detected && !truth.iter().any(|t| t.prn == r.prn)) {
+        for r in res
+            .iter()
+            .filter(|r| r.detected && !truth.iter().any(|t| t.prn == r.prn))
+        {
             assert!(
                 r.xcorr_of.is_some(),
                 "seed {seed}: unexplained false alarm PRN {} (Doppler {:.0}, metric {:.1})",
@@ -41,7 +52,10 @@ fn acquisition_accuracy_across_cn0() {
                 r.doppler,
                 r.metric
             );
-            assert!(cn0 >= 45.0, "seed {seed}: cross-correlation false alarm at only {cn0} dB-Hz");
+            assert!(
+                cn0 >= 45.0,
+                "seed {seed}: cross-correlation false alarm at only {cn0} dB-Hz"
+            );
         }
         // real satellites are never mistaken for side lobes of each other here
         for t in &truth {

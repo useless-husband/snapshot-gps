@@ -29,9 +29,22 @@ fn check(fe: FrontEnd, seed: u64, label: &str) {
     // every satellite acquired, tracked, decoded; ephemeris exactly as sent
     assert_eq!(r.channels.len(), 8, "{label} seed {seed}: channels");
     for sat in &cfg.sats {
-        let ch = r.channels.iter().find(|c| c.acq.prn == sat.eph.prn).unwrap_or_else(|| panic!("{label}: PRN {} missing", sat.eph.prn));
-        assert!(ch.eph_from_signal, "{label} seed {seed}: PRN {} ephemeris not decoded", sat.eph.prn);
-        assert_eq!(ch.eph.as_ref().unwrap(), &sat.eph, "{label}: PRN {} ephemeris differs", sat.eph.prn);
+        let ch = r
+            .channels
+            .iter()
+            .find(|c| c.acq.prn == sat.eph.prn)
+            .unwrap_or_else(|| panic!("{label}: PRN {} missing", sat.eph.prn));
+        assert!(
+            ch.eph_from_signal,
+            "{label} seed {seed}: PRN {} ephemeris not decoded",
+            sat.eph.prn
+        );
+        assert_eq!(
+            ch.eph.as_ref().unwrap(),
+            &sat.eph,
+            "{label}: PRN {} ephemeris differs",
+            sat.eph.prn
+        );
         assert_eq!(ch.parity_failures, 0, "{label}: parity failures on PRN {}", sat.eph.prn);
     }
     assert!(r.iono_from_signal, "{label}: Klobuchar parameters not decoded");
@@ -46,13 +59,20 @@ fn check(fe: FrontEnd, seed: u64, label: &str) {
     let rms3 = (enu.iter().map(|e| e[0] * e[0] + e[1] * e[1] + e[2] * e[2]).sum::<f64>() / n).sqrt();
     let err_mean = norm(mean);
     eprintln!("{label} seed {seed}: {} fixes, mean offset E {:+.2} N {:+.2} U {:+.2} m (|{err_mean:.2}| m), single-fix RMS {rms3:.2} m", r.fixes.len(), mean[0], mean[1], mean[2]);
-    assert!(err_mean < 1.5, "{label} seed {seed}: mean position error {err_mean:.2} m");
+    assert!(
+        err_mean < 1.5,
+        "{label} seed {seed}: mean position error {err_mean:.2} m"
+    );
     assert!(rms3 < 8.0, "{label} seed {seed}: single-fix RMS {rms3:.2} m");
 
     // receiver clock: GPS time of the first sample
     let t0 = r.t0_gps.unwrap();
     let want = START_SOW - cfg.clock_bias;
-    assert!((t0 - want).abs() < 60e-9, "{label}: time of first sample off by {:.1} ns", (t0 - want) * 1e9);
+    assert!(
+        (t0 - want).abs() < 60e-9,
+        "{label}: time of first sample off by {:.1} ns",
+        (t0 - want) * 1e9
+    );
 
     // static receiver: Doppler velocity near zero
     let speeds: Vec<f64> = r.fixes.iter().filter_map(|f| f.velocity.map(|v| norm(v.vel))).collect();

@@ -19,9 +19,14 @@ const REF_LON: f64 = 1.987_538_2;
 
 #[test]
 fn cttc_recording_position() {
-    let path = std::env::var("SOFTGPS_CTTC").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(DEFAULT));
+    let path = std::env::var("SOFTGPS_CTTC")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(DEFAULT));
     if !path.exists() {
-        eprintln!("SKIPPED: {} not found (run `make data` to download the 1.1 GB archive)", path.display());
+        eprintln!(
+            "SKIPPED: {} not found (run `make data` to download the 1.1 GB archive)",
+            path.display()
+        );
         return;
     }
     let fe = FrontEnd {
@@ -51,9 +56,17 @@ fn cttc_recording_position() {
     let e = r.fixes.iter().map(|f| ecef_to_enu(f.pos, t)[0]).sum::<f64>() / n;
     let nn = r.fixes.iter().map(|f| ecef_to_enu(f.pos, t)[1]).sum::<f64>() / n;
     let h = (e * e + nn * nn).sqrt();
-    eprintln!("CTTC: {} fixes, mean horizontal offset from reference E {e:+.1} N {nn:+.1} = {h:.1} m", r.fixes.len());
+    eprintln!(
+        "CTTC: {} fixes, mean horizontal offset from reference E {e:+.1} N {nn:+.1} = {h:.1} m",
+        r.fixes.len()
+    );
     // the reference itself is another software receiver's 5-satellite fix
     assert!(h < 25.0, "horizontal offset {h:.1} m");
-    let speed = r.fixes.iter().filter_map(|f| f.velocity.map(|v| softgps::coords::norm(v.vel))).sum::<f64>() / n;
+    let speed = r
+        .fixes
+        .iter()
+        .filter_map(|f| f.velocity.map(|v| softgps::coords::norm(v.vel)))
+        .sum::<f64>()
+        / n;
     assert!(speed < 0.3, "static antenna moving at {speed:.2} m/s");
 }

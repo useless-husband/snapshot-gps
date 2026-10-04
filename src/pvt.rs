@@ -126,15 +126,15 @@ pub fn solve(
         let mut y = Vec::new();
         sols.clear();
         for p in &prep {
-            let tau = if near_ground {
-                norm(sub(p.sat, rx)) / C
-            } else {
-                0.075
-            };
+            let tau = if near_ground { norm(sub(p.sat, rx)) / C } else { 0.075 };
             let sat = if opt.sagnac { earth_rotation(p.sat, tau) } else { p.sat };
             let d = sub(sat, rx);
             let r = norm(d);
-            let (az, el) = if near_ground { az_el(rx, sat) } else { (0.0, std::f64::consts::FRAC_PI_2) };
+            let (az, el) = if near_ground {
+                az_el(rx, sat)
+            } else {
+                (0.0, std::f64::consts::FRAC_PI_2)
+            };
             let (mut i_m, mut t_m) = (0.0, 0.0);
             if near_ground {
                 if opt.iono {
@@ -244,9 +244,13 @@ pub fn solve_velocity(
     let mut h = Vec::new();
     let mut y = Vec::new();
     for (prn, fd) in dopplers {
-        let Some(s) = fix.sats.iter().find(|s| s.prn == *prn && s.used) else { continue };
+        let Some(s) = fix.sats.iter().find(|s| s.prn == *prn && s.used) else {
+            continue;
+        };
         let Some(eph) = ephs(*prn) else { continue };
-        let Some(o) = obs.iter().find(|o| o.prn == *prn) else { continue };
+        let Some(o) = obs.iter().find(|o| o.prn == *prn) else {
+            continue;
+        };
         let t = eph.sv_time_to_gps(o.t_sv);
         let p0 = eph.position(t - 0.5).pos;
         let p1 = eph.position(t + 0.5).pos;
@@ -336,7 +340,15 @@ mod tests {
             assert!(s.residual.abs() < 0.05);
         }
         // without the Earth-rotation correction the same data are off by metres
-        let bad = solve(&obs, &lookup, None, t_rx + bias, [0.0; 4], &PvtOptions { sagnac: false, ..opt }).unwrap();
+        let bad = solve(
+            &obs,
+            &lookup,
+            None,
+            t_rx + bias,
+            [0.0; 4],
+            &PvtOptions { sagnac: false, ..opt },
+        )
+        .unwrap();
         assert!(norm(sub(bad.pos, rx)) > 5.0);
     }
 }

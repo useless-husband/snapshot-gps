@@ -1,0 +1,80 @@
+# soft-gps -- run every target from the repository root.
+#
+# All paths are relative on purpose: the checkout may live in a directory
+# whose name contains spaces or non-ASCII characters.
+
+CARGO ?= cargo
+PY ?= python3
+JOBS ?= 4
+VENV := .venv
+VPY := $(VENV)/bin/python
+BIN := target/release/softgps
+
+REC := data/2013_04_04_GNSS_SIGNAL_at_CTTC_SPAIN/2013_04_04_GNSS_SIGNAL_at_CTTC_SPAIN.dat
+# Reference: mean of the GNSS-SDR track shipped in the archive (horizontal only)
+REF := 41.2748011,1.9875382
+REAL_ARGS := --input $(REC) --format i16iq --fs 4e6 --doppler-span 15000 \
+	--truth $(REF) --ref-nav data/brdc0940.13n --ref-sp3 data/igs17344.sp3 --threads $(JOBS)
+
+.PHONY: all build test lint fmt data synth real demo bench mutants page clean
+
+all: build
+
+build:
+	$(CARGO) build --release -j $(JOBS)
+
+# unit, synthetic end-to-end and reference-data tests; the real-recording
+# test runs only if `make data` has been done (otherwise it says SKIPPED)
+test:
+	$(CARGO) test --release -j $(JOBS)
+
+lint:
+	$(CARGO) fmt --check
+	$(CARGO) clippy --release -j $(JOBS) --all-targets -- -D warnings
+	$(PY) -m py_compile tools/plots.py tools/mutants.py
+
+fmt:
+	$(CARGO) fmt
+
+# public data (1.1 GB download, SHA-256 checked)
+data:
+	sh scripts/fetch_data.sh
+
+# 27 s synthetic recording with known position (Taipei), then process it
+synth: build
+	@mkdir -p out/synth
+	$(BIN) synth --out out/synth/rec.bin --truth out/synth/truth.json --seconds 27 --seed 4
+	$(BIN) run --input out/synth/rec.bin --format i8iq --fs 2.048e6 --doppler-span 6000 \
+		--truth-json out/synth/truth.json --grid-prn auto --out out/synth --threads $(JOBS)
+
+# the real recording: signal only, and with that day's broadcast Klobuchar
+# coefficients (page 18 of subframe 4 is not transmitted in these 100 s)
+real: build data
+	$(BIN) run $(REAL_ARGS) --grid-prn auto --out out/real
+	$(BIN) run $(REAL_ARGS) --assist-nav data/brdc0940.13n --out out/real-iono
+
+$(VENV)/.ok: requirements.txt
+	$(PY) -m venv $(VENV)
+	$(VPY) -m pip install -q -r requirements.txt
+	touch $(VENV)/.ok
+
+# figures + docs/results.html from out/real, out/real-iono and out/synth
+page: $(VENV)/.ok
+	$(VPY) tools/plots.py --real out/real --real-iono out/real-iono --synth out/synth \
+		--figures docs/figures --html docs/results.html
+
+demo: synth real page
+	@echo "open docs/results.html"
+
+# processing speed on the real recording, 1 and $(JOBS) threads
+bench: build data
+	$(BIN) run $(REAL_ARGS) --threads 1 --out out/bench1 | grep -E "speed|tracking \("
+	$(BIN) run $(REAL_ARGS) --out out/bench | grep -E "speed|tracking \("
+
+# deliberate one-line bugs; each must make `cargo test` fail (~10 min)
+mutants:
+	$(PY) tools/mutants.py --write docs/mutants.md
+
+clean:
+	$(CARGO) clean
+	rm -rf out

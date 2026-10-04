@@ -259,7 +259,11 @@ pub fn track(sig: &Signal, start: TrackStart, cfg: &TrackConfig) -> Track {
 
         // --- discriminators
         let (ipd, qpd) = (ip as f64, qp as f64);
-        let pll = if ipd != 0.0 { (qpd / ipd).atan() / (2.0 * PI) } else { 0.0 }; // cycles
+        let pll = if ipd != 0.0 {
+            (qpd / ipd).atan() / (2.0 * PI)
+        } else {
+            0.0
+        }; // cycles
         let fll = match prev_p {
             Some((pi, pq)) => {
                 let cross = pi * qpd - ipd * pq;
@@ -303,7 +307,7 @@ pub fn track(sig: &Signal, start: TrackStart, cfg: &TrackConfig) -> Track {
         code_freq = CHIP_RATE * (1.0 + doppler / F_L1) + k_dll * dll;
 
         // --- C/N0 and lock, every 20 ms over the last 200 ms
-        if n >= 200 && n % 20 == 0 {
+        if n >= 200 && n.is_multiple_of(20) {
             let w = &epochs[n - 200..];
             let i: Vec<f32> = w.iter().map(|e| e.ip).collect();
             let q: Vec<f32> = w.iter().map(|e| e.qp).collect();

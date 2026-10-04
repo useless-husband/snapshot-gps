@@ -186,7 +186,9 @@ fn create(dir: &Path, name: &str) -> std::io::Result<std::io::BufWriter<std::fs:
 pub fn write_all(dir: &Path, r: &RunResult, truth: Option<Geodetic>, extra: Vec<(&str, J)>) -> std::io::Result<()> {
     let mean_h = summarise(r, None).map(|s| s.mean_geo.h).unwrap_or(0.0);
     let truth_filled = truth.map(|g| if g.h.is_nan() { Geodetic { h: mean_h, ..g } } else { g });
-    let tref = truth_filled.map(geodetic_to_ecef).or_else(|| summarise(r, None).map(|s| s.mean));
+    let tref = truth_filled
+        .map(geodetic_to_ecef)
+        .or_else(|| summarise(r, None).map(|s| s.mean));
     // fixes
     let mut w = create(dir, "fixes.csv")?;
     writeln!(w, "t_rel_s,t_rcv_sow,x,y,z,lat_deg,lon_deg,h_m,east_m,north_m,up_m,clock_bias_m,nsat,gdop,pdop,hdop,vdop,tdop,rms_residual_m,v_east,v_north,v_up,clock_drift_ppm")?;
@@ -242,7 +244,10 @@ pub fn write_all(dir: &Path, r: &RunResult, truth: Option<Geodetic>, extra: Vec<
     }
     // acquisition
     let mut w = create(dir, "acq.csv")?;
-    writeln!(w, "prn,detected,metric,threshold,doppler_hz,code_start_samples,peak_ratio,cn0_dbhz,xcorr_of")?;
+    writeln!(
+        w,
+        "prn,detected,metric,threshold,doppler_hz,code_start_samples,peak_ratio,cn0_dbhz,xcorr_of"
+    )?;
     let mut acq = r.acq.clone();
     acq.sort_by_key(|a| a.prn);
     for a in &acq {
@@ -263,13 +268,26 @@ pub fn write_all(dir: &Path, r: &RunResult, truth: Option<Geodetic>, extra: Vec<
     // tracking: every millisecond for the first 2 s, then every 10 ms
     for ch in &r.channels {
         let mut w = create(dir, &format!("track_prn{:02}.csv", ch.acq.prn))?;
-        writeln!(w, "ms,ip,qp,e,l,doppler_hz,pll_disc_cyc,fll_disc_hz,dll_disc_chip,cn0_dbhz,cos2phi,locked")?;
+        writeln!(
+            w,
+            "ms,ip,qp,e,l,doppler_hz,pll_disc_cyc,fll_disc_hz,dll_disc_chip,cn0_dbhz,cos2phi,locked"
+        )?;
         for (k, e) in ch.track.epochs.iter().enumerate() {
             if k < 2000 || k % 10 == 0 {
                 writeln!(
                     w,
                     "{k},{:.1},{:.1},{:.1},{:.1},{:.3},{:.5},{:.3},{:.5},{:.2},{:.3},{}",
-                    e.ip, e.qp, e.e, e.l, e.doppler, e.pll_disc, e.fll_disc, e.dll_disc, e.cn0, e.cos2phi, e.locked as u8
+                    e.ip,
+                    e.qp,
+                    e.e,
+                    e.l,
+                    e.doppler,
+                    e.pll_disc,
+                    e.fll_disc,
+                    e.dll_disc,
+                    e.cn0,
+                    e.cos2phi,
+                    e.locked as u8
                 )?;
             }
         }
@@ -293,20 +311,38 @@ pub fn write_all(dir: &Path, r: &RunResult, truth: Option<Geodetic>, extra: Vec<
                 ("first_lock_ms", c.first_lock.map(|k| J::n(k as f64)).unwrap_or(J::Null)),
                 ("track_end", J::s(&c.track.end)),
                 ("mean_cn0_dbhz", J::n(mean_std(&cn0s).0)),
-                ("bit_sync_votes", J::Arr(vec![J::n(c.bit_sync_votes.0 as f64), J::n(c.bit_sync_votes.1 as f64)])),
+                (
+                    "bit_sync_votes",
+                    J::Arr(vec![J::n(c.bit_sync_votes.0 as f64), J::n(c.bit_sync_votes.1 as f64)]),
+                ),
                 ("polarity_inverted", J::Bool(c.polarity_inverted)),
-                ("subframes", J::Arr(c.subframes.iter().map(|s| J::n(s.sf.id as f64)).collect())),
+                (
+                    "subframes",
+                    J::Arr(c.subframes.iter().map(|s| J::n(s.sf.id as f64)).collect()),
+                ),
                 (
                     "subframe_words_hex",
                     J::Arr(
                         c.subframes
                             .iter()
-                            .map(|s| J::s(&s.sf.raw.iter().map(|w| format!("{w:08x}")).collect::<Vec<_>>().join(" ")))
+                            .map(|s| {
+                                J::s(
+                                    &s.sf
+                                        .raw
+                                        .iter()
+                                        .map(|w| format!("{w:08x}"))
+                                        .collect::<Vec<_>>()
+                                        .join(" "),
+                                )
+                            })
                             .collect(),
                     ),
                 ),
                 ("parity_failures", J::n(c.parity_failures as f64)),
-                ("acq_xcorr_suspect_of", c.acq.xcorr_of.map(|p| J::n(p as f64)).unwrap_or(J::Null)),
+                (
+                    "acq_xcorr_suspect_of",
+                    c.acq.xcorr_of.map(|p| J::n(p as f64)).unwrap_or(J::Null),
+                ),
                 ("rejected", c.rejected.as_ref().map(|r| J::s(r)).unwrap_or(J::Null)),
                 ("ephemeris_from_signal", J::Bool(c.eph_from_signal)),
                 ("has_ephemeris", J::Bool(c.eph.is_some())),
@@ -319,20 +355,42 @@ pub fn write_all(dir: &Path, r: &RunResult, truth: Option<Geodetic>, extra: Vec<
         .collect();
     let mut kv: Vec<(&str, J)> = vec![
         ("signal_seconds", J::n(r.signal_seconds)),
-        ("stage_seconds", J::obj(vec![
-            ("acquisition", J::n(r.times.acquisition)),
-            ("tracking", J::n(r.times.tracking)),
-            ("decoding", J::n(r.times.decoding)),
-            ("navigation", J::n(r.times.navigation)),
-        ])),
-        ("acquired_prns", J::Arr(r.acq.iter().filter(|a| a.detected).map(|a| J::n(a.prn as f64)).collect())),
+        (
+            "stage_seconds",
+            J::obj(vec![
+                ("acquisition", J::n(r.times.acquisition)),
+                ("tracking", J::n(r.times.tracking)),
+                ("decoding", J::n(r.times.decoding)),
+                ("navigation", J::n(r.times.navigation)),
+            ]),
+        ),
+        (
+            "acquired_prns",
+            J::Arr(
+                r.acq
+                    .iter()
+                    .filter(|a| a.detected)
+                    .map(|a| J::n(a.prn as f64))
+                    .collect(),
+            ),
+        ),
         ("channels", J::Arr(chans)),
         ("fixes", J::n(r.fixes.len() as f64)),
         ("gps_week", r.week.map(|w| J::n(w as f64)).unwrap_or(J::Null)),
         ("leap_seconds", r.dt_ls.map(|w| J::n(w as f64)).unwrap_or(J::Null)),
         ("iono_from_signal", J::Bool(r.iono_from_signal)),
-        ("iono_alpha", r.iono.map(|i| J::Arr(i.alpha.iter().map(|v| J::n(*v)).collect())).unwrap_or(J::Null)),
-        ("iono_beta", r.iono.map(|i| J::Arr(i.beta.iter().map(|v| J::n(*v)).collect())).unwrap_or(J::Null)),
+        (
+            "iono_alpha",
+            r.iono
+                .map(|i| J::Arr(i.alpha.iter().map(|v| J::n(*v)).collect()))
+                .unwrap_or(J::Null),
+        ),
+        (
+            "iono_beta",
+            r.iono
+                .map(|i| J::Arr(i.beta.iter().map(|v| J::n(*v)).collect()))
+                .unwrap_or(J::Null),
+        ),
         ("t0_gps_sow", r.t0_gps.map(J::n).unwrap_or(J::Null)),
     ];
     if let Some(s) = &sum {
@@ -346,9 +404,21 @@ pub fn write_all(dir: &Path, r: &RunResult, truth: Option<Geodetic>, extra: Vec<
             .flat_map(|f| f.sats.iter().filter(|s| s.used).map(|s| s.residual))
             .collect();
         let rms_res = (res.iter().map(|x| x * x).sum::<f64>() / res.len().max(1) as f64).sqrt();
-        let speeds: Vec<f64> = r.fixes.iter().filter_map(|f| f.velocity.map(|v| crate::coords::norm(v.vel))).collect();
-        let drifts: Vec<f64> = r.fixes.iter().filter_map(|f| f.velocity.map(|v| v.drift / crate::consts::C * 1e6)).collect();
-        let vres: Vec<f64> = r.fixes.iter().filter_map(|f| f.velocity.map(|v| v.rms_residual)).collect();
+        let speeds: Vec<f64> = r
+            .fixes
+            .iter()
+            .filter_map(|f| f.velocity.map(|v| crate::coords::norm(v.vel)))
+            .collect();
+        let drifts: Vec<f64> = r
+            .fixes
+            .iter()
+            .filter_map(|f| f.velocity.map(|v| v.drift / crate::consts::C * 1e6))
+            .collect();
+        let vres: Vec<f64> = r
+            .fixes
+            .iter()
+            .filter_map(|f| f.velocity.map(|v| v.rms_residual))
+            .collect();
         kv.push((
             "position",
             J::obj(vec![
@@ -365,7 +435,10 @@ pub fn write_all(dir: &Path, r: &RunResult, truth: Option<Geodetic>, extra: Vec<
                 ("mean_vdop", J::n(mean_std(&vdops).0)),
                 ("rms_residual_m", J::n(rms_res)),
                 ("mean_speed_m_s", J::n(mean_std(&speeds).0)),
-                ("rms_speed_m_s", J::n((speeds.iter().map(|x| x * x).sum::<f64>() / speeds.len().max(1) as f64).sqrt())),
+                (
+                    "rms_speed_m_s",
+                    J::n((speeds.iter().map(|x| x * x).sum::<f64>() / speeds.len().max(1) as f64).sqrt()),
+                ),
                 ("mean_clock_drift_ppm", J::n(mean_std(&drifts).0)),
                 ("rms_doppler_residual_m_s", J::n(mean_std(&vres).0)),
             ]),
@@ -380,7 +453,10 @@ pub fn write_all(dir: &Path, r: &RunResult, truth: Option<Geodetic>, extra: Vec<
                     ("mean_offset_east_m", J::n(b[0])),
                     ("mean_offset_north_m", J::n(b[1])),
                     ("mean_offset_up_m", J::n(b[2])),
-                    ("error_of_mean_position_3d_m", s.err_of_mean_3d.map(J::n).unwrap_or(J::Null)),
+                    (
+                        "error_of_mean_position_3d_m",
+                        s.err_of_mean_3d.map(J::n).unwrap_or(J::Null),
+                    ),
                     ("error_of_mean_position_h_m", J::n((b[0] * b[0] + b[1] * b[1]).sqrt())),
                     ("rms_horizontal_m", J::n(s.rms_h.unwrap())),
                     ("rms_vertical_m", s.rms_v.map(J::n).unwrap_or(J::Null)),

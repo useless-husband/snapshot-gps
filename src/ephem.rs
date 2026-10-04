@@ -156,6 +156,9 @@ pub fn gps_to_calendar(week: u32, sow: f64) -> String {
 }
 
 #[cfg(test)]
+pub(crate) use tests::sample_eph;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::coords::norm;
@@ -234,6 +237,3 @@ mod tests {
         assert_eq!(gps_week_sow(2019, 4, 7, 0, 0, 0.0).0, 2048);
     }
 }
-
-#[cfg(test)]
-pub(crate) use tests::sample_eph;

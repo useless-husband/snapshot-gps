@@ -64,7 +64,7 @@ mod tests {
         assert!(z > 2.3 && z < 2.5, "{z}");
         let low = troposphere(g, 10f64.to_radians());
         assert!(low > 12.0 && low < 15.0, "{low}"); // ~ zenith / sin(10 deg)
-        // less atmosphere above a mountain
+                                                    // less atmosphere above a mountain
         assert!(troposphere(Geodetic::from_deg(45.0, 0.0, 3000.0), 1.5) < z * 0.75);
     }
 

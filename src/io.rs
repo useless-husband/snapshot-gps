@@ -147,17 +147,17 @@ impl Signal {
         let src = &b[start * bps..(start + n) * bps];
         match self.fe.format {
             SampleFormat::I8Iq => {
-                for (o, c) in out.iter_mut().zip(src.chunks_exact(2)) {
+                for (o, c) in out.iter_mut().zip(src.as_chunks::<2>().0) {
                     *o = Complex32::new(c[0] as i8 as f32, c[1] as i8 as f32);
                 }
             }
             SampleFormat::U8Iq => {
-                for (o, c) in out.iter_mut().zip(src.chunks_exact(2)) {
+                for (o, c) in out.iter_mut().zip(src.as_chunks::<2>().0) {
                     *o = Complex32::new(c[0] as f32 - 127.5, c[1] as f32 - 127.5);
                 }
             }
             SampleFormat::I16Iq => {
-                for (o, c) in out.iter_mut().zip(src.chunks_exact(4)) {
+                for (o, c) in out.iter_mut().zip(src.as_chunks::<4>().0) {
                     let i = i16::from_le_bytes([c[0], c[1]]);
                     let q = i16::from_le_bytes([c[2], c[3]]);
                     *o = Complex32::new(i as f32, q as f32);
@@ -169,7 +169,7 @@ impl Signal {
                 }
             }
             SampleFormat::I16Real => {
-                for (o, c) in out.iter_mut().zip(src.chunks_exact(2)) {
+                for (o, c) in out.iter_mut().zip(src.as_chunks::<2>().0) {
                     *o = Complex32::new(i16::from_le_bytes([c[0], c[1]]) as f32, 0.0);
                 }
             }

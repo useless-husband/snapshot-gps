@@ -5,7 +5,9 @@ use crate::acq::{acquire, AcqConfig, AcqResult};
 use crate::consts::C;
 use crate::ephem::Ephemeris;
 use crate::io::Signal;
-use crate::navmsg::{bit_sync, decode_ephemeris, decode_page18, frame_sync, integrate_bits, IonoParams, Page18, Subframe};
+use crate::navmsg::{
+    bit_sync, decode_ephemeris, decode_page18, frame_sync, integrate_bits, IonoParams, Page18, Subframe,
+};
 use crate::pvt::{solve, solve_velocity, Fix, Obs, PvtOptions};
 use crate::track::{track_all, Track, TrackConfig, TrackStart};
 use std::time::Instant;
@@ -268,7 +270,12 @@ pub fn run(sig: &Signal, cfg: &ReceiverConfig) -> RunResult {
     acq.sort_by(|a, b| b.metric.partial_cmp(&a.metric).unwrap());
     times.acquisition = t.elapsed().as_secs_f64();
 
-    let detected: Vec<AcqResult> = acq.iter().filter(|a| a.detected).take(cfg.max_channels).cloned().collect();
+    let detected: Vec<AcqResult> = acq
+        .iter()
+        .filter(|a| a.detected)
+        .take(cfg.max_channels)
+        .cloned()
+        .collect();
     let starts: Vec<TrackStart> = detected
         .iter()
         .map(|a| TrackStart {
@@ -294,8 +301,13 @@ pub fn run(sig: &Signal, cfg: &ReceiverConfig) -> RunResult {
     let iono_sig = channels.iter().find_map(|c| c.page18.map(|p| p.iono));
     let iono = iono_sig.or(cfg.assist_iono);
     let dt_ls = channels.iter().find_map(|c| c.page18.map(|p| p.dt_ls));
-    let week = channels.iter().find_map(|c| c.eph.as_ref().filter(|_| c.eph_from_signal).map(|e| e.week));
-    let usable: Vec<&Channel> = channels.iter().filter(|c| c.eph.is_some() && c.time_anchor.is_some()).collect();
+    let week = channels
+        .iter()
+        .find_map(|c| c.eph.as_ref().filter(|_| c.eph_from_signal).map(|e| e.week));
+    let usable: Vec<&Channel> = channels
+        .iter()
+        .filter(|c| c.eph.is_some() && c.time_anchor.is_some())
+        .collect();
     let fs = sig.fe.fs;
     let mut fixes = Vec::new();
     let mut fix_samples = Vec::new();

@@ -115,7 +115,11 @@ fn parse_prns(s: &str) -> Result<Vec<u8>, String> {
 
 fn parse_truth(a: &Args) -> Result<Option<Geodetic>, String> {
     if let Some(t) = a.get("truth") {
-        let v: Vec<f64> = t.split(',').map(|x| x.trim().parse::<f64>()).collect::<Result<_, _>>().map_err(|_| "--truth LAT,LON[,H]")?;
+        let v: Vec<f64> = t
+            .split(',')
+            .map(|x| x.trim().parse::<f64>())
+            .collect::<Result<_, _>>()
+            .map_err(|_| "--truth LAT,LON[,H]")?;
         return match v.len() {
             3 => Ok(Some(Geodetic::from_deg(v[0], v[1], v[2]))),
             // no documented height: horizontal error only
@@ -194,7 +198,12 @@ fn cmd_run(a: &Args) -> Result<(), String> {
     let t_all = Instant::now();
     let r = run(&sig, &cfg);
     let wall = t_all.elapsed().as_secs_f64();
-    let processed = cfg.track.max_ms.map(|m| m as f64 / 1000.0).unwrap_or(sig.duration()).min(sig.duration());
+    let processed = cfg
+        .track
+        .max_ms
+        .map(|m| m as f64 / 1000.0)
+        .unwrap_or(sig.duration())
+        .min(sig.duration());
 
     println!(
         "\nacquisition ({:.2} s): {} of {} PRNs detected ({} impulsive samples blanked)",
@@ -212,7 +221,9 @@ fn cmd_run(a: &Args) -> Result<(), String> {
             x.metric,
             x.threshold,
             x.cn0,
-            x.xcorr_of.map(|p| format!("  (possible cross-correlation of PRN {p})")).unwrap_or_default()
+            x.xcorr_of
+                .map(|p| format!("  (possible cross-correlation of PRN {p})"))
+                .unwrap_or_default()
         );
     }
     println!("\ntracking ({:.2} s) and decoding:", r.times.tracking);
@@ -238,11 +249,23 @@ fn cmd_run(a: &Args) -> Result<(), String> {
         );
     }
     if let Some(io) = &r.iono {
-        println!("  Klobuchar alpha {:?}\n            beta  {:?}  ({})", io.alpha, io.beta, if r.iono_from_signal { "from subframe 4" } else { "from --assist-nav" });
+        println!(
+            "  Klobuchar alpha {:?}\n            beta  {:?}  ({})",
+            io.alpha,
+            io.beta,
+            if r.iono_from_signal {
+                "from subframe 4"
+            } else {
+                "from --assist-nav"
+            }
+        );
     }
 
     let mut extra: Vec<(&str, J)> = vec![
-        ("input", J::s(Path::new(input).file_name().and_then(|s| s.to_str()).unwrap_or(""))),
+        (
+            "input",
+            J::s(Path::new(input).file_name().and_then(|s| s.to_str()).unwrap_or("")),
+        ),
         ("format", J::s(fe.format.name())),
         ("fs_hz", J::n(fe.fs)),
         ("if_hz", J::n(fe.f_if)),
@@ -250,14 +273,32 @@ fn cmd_run(a: &Args) -> Result<(), String> {
         ("wall_seconds", J::n(wall)),
         ("realtime_factor", J::n(processed / wall)),
         ("threads", J::n(threads as f64)),
-        ("corrections", J::obj(vec![("sagnac", J::Bool(cfg.pvt.sagnac)), ("iono", J::Bool(cfg.pvt.iono)), ("tropo", J::Bool(cfg.pvt.tropo))])),
-        ("ephemerides", J::Arr(r.channels.iter().filter_map(|c| c.eph.as_ref().filter(|_| c.eph_from_signal).map(ephemeris_json)).collect())),
+        (
+            "corrections",
+            J::obj(vec![
+                ("sagnac", J::Bool(cfg.pvt.sagnac)),
+                ("iono", J::Bool(cfg.pvt.iono)),
+                ("tropo", J::Bool(cfg.pvt.tropo)),
+            ]),
+        ),
+        (
+            "ephemerides",
+            J::Arr(
+                r.channels
+                    .iter()
+                    .filter_map(|c| c.eph.as_ref().filter(|_| c.eph_from_signal).map(ephemeris_json))
+                    .collect(),
+            ),
+        ),
     ];
 
     // independent references
     if let Some(f) = a.get("ref-nav") {
         let refs = parse_rinex_nav(&std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?);
-        println!("\ndecoded ephemeris vs {}:", Path::new(f).file_name().unwrap().to_string_lossy());
+        println!(
+            "\ndecoded ephemeris vs {}:",
+            Path::new(f).file_name().unwrap().to_string_lossy()
+        );
         let mut rows = Vec::new();
         for c in r.channels.iter().filter(|c| c.eph_from_signal) {
             let e = c.eph.as_ref().unwrap();
@@ -266,8 +307,17 @@ fn cmd_run(a: &Args) -> Result<(), String> {
                     let (lsb, field) = compare_ephemeris(e, re);
                     let t = e.toe;
                     let d = softgps::coords::norm(softgps::coords::sub(e.position(t).pos, re.position(t).pos));
-                    println!("  PRN {:2} IODE {:3}: largest difference {:.2} LSB ({field}), position difference {:.1e} m", e.prn, e.iode, lsb, d);
-                    rows.push(J::obj(vec![("prn", J::n(e.prn as f64)), ("iode", J::n(e.iode as f64)), ("max_diff_lsb", J::n(lsb)), ("field", J::s(field)), ("position_diff_m", J::n(d))]));
+                    println!(
+                        "  PRN {:2} IODE {:3}: largest difference {:.2} LSB ({field}), position difference {:.1e} m",
+                        e.prn, e.iode, lsb, d
+                    );
+                    rows.push(J::obj(vec![
+                        ("prn", J::n(e.prn as f64)),
+                        ("iode", J::n(e.iode as f64)),
+                        ("max_diff_lsb", J::n(lsb)),
+                        ("field", J::s(field)),
+                        ("position_diff_m", J::n(d)),
+                    ]));
                 }
                 None => println!("  PRN {:2} IODE {:3}: no matching record", e.prn, e.iode),
             }
@@ -284,7 +334,11 @@ fn cmd_run(a: &Args) -> Result<(), String> {
                 let t = fix.t_rcv - 0.075;
                 if let Some((dp, dc)) = compare_with_sp3(e, &sp3, t) {
                     println!("  PRN {:2}: orbit {:5.2} m, clock {:+6.2} m", e.prn, dp, dc);
-                    rows.push(J::obj(vec![("prn", J::n(e.prn as f64)), ("orbit_diff_m", J::n(dp)), ("clock_diff_m", J::n(dc))]));
+                    rows.push(J::obj(vec![
+                        ("prn", J::n(e.prn as f64)),
+                        ("orbit_diff_m", J::n(dp)),
+                        ("clock_diff_m", J::n(dc)),
+                    ]));
                 }
             }
             extra.push(("orbit_vs_sp3", J::Arr(rows)));
@@ -292,14 +346,22 @@ fn cmd_run(a: &Args) -> Result<(), String> {
     }
     // acquisition grid for the plot
     if let Some(gp) = a.get("grid-prn") {
-        let prn = if gp == "auto" { r.acq.iter().find(|x| x.detected).map(|x| x.prn) } else { gp.parse().ok() };
+        let prn = if gp == "auto" {
+            r.acq.iter().find(|x| x.detected).map(|x| x.prn)
+        } else {
+            gp.parse().ok()
+        };
         if let Some(prn) = prn {
             let s = Searcher::new(&sig, &cfg.acq);
             let grid = s.grid(prn);
             let n = s.samples_per_block();
             let cols = 1023usize.min(n);
-            let mut w = std::io::BufWriter::new(std::fs::File::create(out.join("acq_grid.csv")).map_err(|e| e.to_string())?);
-            let _ = writeln!(w, "# PRN {prn}: rows = Doppler bins, columns = code phase (max over each 1/{cols} of a code period)");
+            let mut w =
+                std::io::BufWriter::new(std::fs::File::create(out.join("acq_grid.csv")).map_err(|e| e.to_string())?);
+            let _ = writeln!(
+                w,
+                "# PRN {prn}: rows = Doppler bins, columns = code phase (max over each 1/{cols} of a code period)"
+            );
             for (b, row) in s.bins().iter().zip(grid.iter()) {
                 let mut line = format!("{b}");
                 for c in 0..cols {
@@ -344,8 +406,16 @@ fn cmd_run(a: &Args) -> Result<(), String> {
                 );
             }
         }
-        let vs: Vec<f64> = r.fixes.iter().filter_map(|f| f.velocity.map(|v| softgps::coords::norm(v.vel))).collect();
-        let ds: Vec<f64> = r.fixes.iter().filter_map(|f| f.velocity.map(|v| v.drift / softgps::consts::C * 1e6)).collect();
+        let vs: Vec<f64> = r
+            .fixes
+            .iter()
+            .filter_map(|f| f.velocity.map(|v| softgps::coords::norm(v.vel)))
+            .collect();
+        let ds: Vec<f64> = r
+            .fixes
+            .iter()
+            .filter_map(|f| f.velocity.map(|v| v.drift / softgps::consts::C * 1e6))
+            .collect();
         if !vs.is_empty() {
             println!(
                 "  velocity from Doppler: mean speed {:.3} m/s (static antenna -> ~0); receiver clock drift {:+.3} ppm",
@@ -392,7 +462,10 @@ fn cmd_synth(a: &Args) -> Result<(), String> {
     let sats: Vec<SynthSat> = ephs
         .into_iter()
         .enumerate()
-        .map(|(i, eph)| SynthSat { eph, cn0: cn0s[i.min(cn0s.len() - 1)] })
+        .map(|(i, eph)| SynthSat {
+            eph,
+            cn0: cn0s[i.min(cn0s.len() - 1)],
+        })
         .collect();
     let cfg = SynthConfig {
         fe,
@@ -404,18 +477,33 @@ fn cmd_synth(a: &Args) -> Result<(), String> {
         clock_drift: a.f64("clock-drift", 0.0)?,
         noise_sigma: a.f64("sigma", 12.0)?,
         seed,
-        iono: if a.flag("no-iono") { None } else { Some(softgps::synth::default_iono()) },
+        iono: if a.flag("no-iono") {
+            None
+        } else {
+            Some(softgps::synth::default_iono())
+        },
         tropo: !a.flag("no-tropo"),
         sats,
     };
     let t = Instant::now();
     let f = std::fs::File::create(out).map_err(|e| format!("{out}: {e}"))?;
     let mut w = std::io::BufWriter::new(f);
-    let truth = cfg.generate(&mut w, a.f64("threads", 4.0)? as usize).map_err(|e| e.to_string())?;
+    let truth = cfg
+        .generate(&mut w, a.f64("threads", 4.0)? as usize)
+        .map_err(|e| e.to_string())?;
     w.flush().map_err(|e| e.to_string())?;
-    println!("wrote {out}: {:.1} s of {} at {:.3} MHz in {:.1} s", cfg.duration, fe.format.name(), fe.fs / 1e6, t.elapsed().as_secs_f64());
+    println!(
+        "wrote {out}: {:.1} s of {} at {:.3} MHz in {:.1} s",
+        cfg.duration,
+        fe.format.name(),
+        fe.fs / 1e6,
+        t.elapsed().as_secs_f64()
+    );
     for s in &truth {
-        println!("  PRN {:2}  el {:4.1}  az {:5.1}  Doppler {:+8.1} Hz  code phase {:7.2} chips  C/N0 {:.1}", s.prn, s.elevation_deg, s.azimuth_deg, s.doppler, s.code_phase, s.cn0);
+        println!(
+            "  PRN {:2}  el {:4.1}  az {:5.1}  Doppler {:+8.1} Hz  code phase {:7.2} chips  C/N0 {:.1}",
+            s.prn, s.elevation_deg, s.azimuth_deg, s.doppler, s.code_phase, s.cn0
+        );
     }
     if let Some(tf) = a.get("truth") {
         let ecef = geodetic_to_ecef(rx);

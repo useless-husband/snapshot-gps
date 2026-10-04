@@ -9,6 +9,7 @@ pub const OMEGA_E: f64 = 7.292_115_146_7e-5;
 /// Relativistic clock correction constant F = -2 sqrt(mu) / c^2, s/m^(1/2) (IS-GPS-200 20.3.3.3.3.1).
 pub const F_REL: f64 = -4.442_807_633e-10;
 /// The value of pi that IS-GPS-200 tells receivers to use for semicircle conversions.
+#[allow(clippy::approx_constant)] // the truncated value is what the specification mandates
 pub const GPS_PI: f64 = 3.141_592_653_589_8;
 
 /// L1 carrier frequency, Hz.

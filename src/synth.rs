@@ -155,10 +155,7 @@ impl SynthConfig {
             let n_frames = (self.duration / 30.0).ceil() as usize + 3;
             let mut set = SubframeSet::from_ephemeris(eph);
             if let Some(io) = &self.iono {
-                set.set_page18(&Page18 {
-                    iono: *io,
-                    dt_ls: 18,
-                });
+                set.set_page18(&Page18 { iono: *io, dt_ls: 18 });
             }
             let mut bits = Vec::with_capacity(n_frames * 1500);
             for f in 0..n_frames {
@@ -354,6 +351,15 @@ pub fn visible_constellation(rx: Geodetic, week: u32, sow: f64, mask_deg: f64, s
     out.into_iter().map(|(_, e)| e).collect()
 }
 
+/// Klobuchar coefficients broadcast on 2013-04-04 (IGS RINEX header of
+/// brdc0940.13n), used as a realistic default for synthetic recordings.
+pub fn default_iono() -> IonoParams {
+    IonoParams {
+        alpha: [2.142e-8, 1.49e-8, -1.192e-7, -5.96e-8],
+        beta: [1.208e5, 3.277e4, -2.621e5, 1.311e5],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,14 +383,5 @@ mod tests {
             let r_no = norm(sub(sat, rxe));
             assert!((r_no - C * tau).abs() > 1.0);
         }
-    }
-}
-
-/// Klobuchar coefficients broadcast on 2013-04-04 (IGS RINEX header of
-/// brdc0940.13n), used as a realistic default for synthetic recordings.
-pub fn default_iono() -> IonoParams {
-    IonoParams {
-        alpha: [2.142e-8, 1.49e-8, -1.192e-7, -5.96e-8],
-        beta: [1.208e5, 3.277e4, -2.621e5, 1.311e5],
     }
 }
