@@ -188,6 +188,35 @@ impl SynthConfig {
         (out, truth)
     }
 
+    /// True satellite transmit time (satellite clock, s of week) of the
+    /// signal of satellite `idx` arriving at fractional sample `n`, computed
+    /// directly (not interpolated). Tests use it to measure code tracking
+    /// error against ground truth.
+    pub fn true_t_sv(&self, idx: usize, n: f64) -> f64 {
+        let eph = &self.sats[idx].eph;
+        let rx = geodetic_to_ecef(self.rx);
+        let t_rcv = self.start_sow + n / self.fe.fs;
+        let t_rx = t_rcv - (self.clock_bias + self.clock_drift * n / self.fe.fs);
+        let (tau, sat) = flight_time(eph, rx, t_rx, self.start_sow);
+        let (az, el) = az_el(rx, rot_z(sat, -OMEGA_E * tau));
+        let mut atm = 0.0;
+        if let Some(io) = &self.iono {
+            atm += klobuchar(io, self.rx, az, el, t_rx);
+        }
+        if self.tropo {
+            atm += troposphere(self.rx, el);
+        }
+        let t_tx = t_rx - tau - atm / C;
+        t_tx + eph.clock_offset(t_tx)
+    }
+
+    /// Generate the whole recording in memory.
+    pub fn generate_bytes(&self, threads: usize) -> (Vec<u8>, Vec<SatTruth>) {
+        let mut v = Vec::new();
+        let t = self.generate(&mut v, threads).expect("writing to memory cannot fail");
+        (v, t)
+    }
+
     /// Generate the recording into `w`. Returns per-satellite truth.
     pub fn generate<W: Write>(&self, w: &mut W, threads: usize) -> std::io::Result<Vec<SatTruth>> {
         let t_ref = (self.start_sow - 1.0).floor();

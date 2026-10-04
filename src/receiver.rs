@@ -70,6 +70,8 @@ pub struct Channel {
     /// (epoch index, satellite time at its start) once the TOW is known.
     pub time_anchor: Option<(usize, f64)>,
     pub parity_failures: usize,
+    /// Set when the channel turned out to track another satellite's signal.
+    pub rejected: Option<String>,
 }
 
 impl Channel {
@@ -151,6 +153,7 @@ pub fn decode_channel(acq: AcqResult, track: Track, cfg: &ReceiverConfig) -> Cha
         page18: None,
         time_anchor: None,
         parity_failures: 0,
+        rejected: None,
     };
     let Some(k_lock) = ch.first_lock else { return ch };
     let ip: Vec<f32> = ch.track.epochs.iter().map(|e| e.ip).collect();
@@ -211,6 +214,36 @@ pub fn decode_channel(acq: AcqResult, track: Track, cfg: &ReceiverConfig) -> Cha
     ch
 }
 
+/// A channel locked onto a cross-correlation side lobe demodulates the
+/// stronger satellite's data. Subframes 1-3 are unique to each satellite,
+/// so two channels holding an identical one (same TOW, same words) are
+/// tracking the same signal: keep the stronger, reject the other.
+pub fn reject_duplicates(chs: &mut [Channel]) {
+    let n = chs.len();
+    for i in 0..n {
+        for j in 0..n {
+            if i == j || chs[i].rejected.is_some() || chs[j].rejected.is_some() {
+                continue;
+            }
+            let dup = chs[i].subframes.iter().any(|a| {
+                (1..=3).contains(&a.sf.id)
+                    && a.sf.all_ok()
+                    && chs[j]
+                        .subframes
+                        .iter()
+                        .any(|b| b.sf.tow_count == a.sf.tow_count && b.sf.all_ok() && b.sf.data == a.sf.data)
+            });
+            if dup && chs[j].acq.metric < chs[i].acq.metric {
+                let strong = chs[i].acq.prn;
+                let c = &mut chs[j];
+                c.rejected = Some(format!("same navigation data as PRN {strong} (cross-correlation)"));
+                c.eph = None;
+                c.time_anchor = None;
+            }
+        }
+    }
+}
+
 impl ReceiverConfig {
     fn assist_ephemeris_for(&self, prn: u8, t: Option<f64>) -> Option<Ephemeris> {
         let t = t?;
@@ -249,11 +282,12 @@ pub fn run(sig: &Signal, cfg: &ReceiverConfig) -> RunResult {
     times.tracking = t.elapsed().as_secs_f64();
 
     let t = Instant::now();
-    let channels: Vec<Channel> = detected
+    let mut channels: Vec<Channel> = detected
         .into_iter()
         .zip(tracks)
         .map(|(a, tr)| decode_channel(a, tr, cfg))
         .collect();
+    reject_duplicates(&mut channels);
     times.decoding = t.elapsed().as_secs_f64();
 
     let t = Instant::now();

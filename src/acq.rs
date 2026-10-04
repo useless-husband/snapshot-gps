@@ -73,6 +73,9 @@ pub struct AcqResult {
     pub cn0: f64,
     /// Input samples zeroed by the pulse blanker.
     pub blanked: usize,
+    /// Set when this detection looks like a cross-correlation side lobe of a
+    /// much stronger satellite (see `flag_cross_correlation`).
+    pub xcorr_of: Option<u8>,
 }
 
 /// Upper tail of the Gamma(k, 1) distribution for integer k:
@@ -328,6 +331,32 @@ pub fn evaluate(prn: u8, grid: &[Vec<f32>], bins: &[f64], n: usize, fs: f64, cfg
         peak_ratio: peak / second.max(1e-30),
         cn0,
         blanked: 0,
+        xcorr_of: None,
+    }
+}
+
+/// C/A codes are only about 24 dB apart in cross-correlation, so a strong
+/// satellite produces detectable side lobes in other PRNs' search grids, at
+/// Doppler offsets that are whole multiples of the 1 kHz code repetition
+/// rate. Flag a detection whose SNR is at least 10 dB below a stronger one
+/// and whose Doppler differs from it by n x 1 kHz (within half a bin).
+/// Flagged satellites are still tracked; the receiver discards them only if
+/// their decoded data duplicate the stronger satellite's.
+pub fn flag_cross_correlation(res: &mut [AcqResult], cfg: &AcqConfig) {
+    let snr = |r: &AcqResult| (r.metric / cfg.noncoherent as f64 - 1.0).max(1e-6);
+    let strong: Vec<(u8, f64, f64)> = res.iter().filter(|r| r.detected).map(|r| (r.prn, snr(r), r.doppler)).collect();
+    for r in res.iter_mut().filter(|r| r.detected) {
+        let me = snr(r);
+        for (prn, s, dop) in &strong {
+            if *prn == r.prn || *s < 10.0 * me {
+                continue;
+            }
+            let d = (r.doppler - dop) / 1000.0;
+            if (d - d.round()).abs() * 1000.0 <= cfg.bin_hz / 2.0 && d.round().abs() <= 10.0 {
+                r.xcorr_of = Some(*prn);
+                break;
+            }
+        }
     }
 }
 
@@ -349,6 +378,7 @@ pub fn acquire(sig: &Signal, prns: &[u8], cfg: &AcqConfig) -> Vec<AcqResult> {
             out.extend(h.join().unwrap());
         }
     });
+    flag_cross_correlation(&mut out, cfg);
     out
 }
 

@@ -205,8 +205,14 @@ fn cmd_run(a: &Args) -> Result<(), String> {
     );
     for x in r.acq.iter().filter(|x| x.detected) {
         println!(
-            "  PRN {:2}  Doppler {:+8.1} Hz  code start {:5} samples  metric {:7.1} (threshold {:.1})  ~{:.0} dB-Hz",
-            x.prn, x.doppler, x.code_start, x.metric, x.threshold, x.cn0
+            "  PRN {:2}  Doppler {:+8.1} Hz  code start {:5} samples  metric {:7.1} (threshold {:.1})  ~{:.0} dB-Hz{}",
+            x.prn,
+            x.doppler,
+            x.code_start,
+            x.metric,
+            x.threshold,
+            x.cn0,
+            x.xcorr_of.map(|p| format!("  (possible cross-correlation of PRN {p})")).unwrap_or_default()
         );
     }
     println!("\ntracking ({:.2} s) and decoding:", r.times.tracking);
@@ -223,9 +229,10 @@ fn cmd_run(a: &Args) -> Result<(), String> {
             softgps::util::mean_std(&cn0).0,
             ids.join(" "),
             c.parity_failures,
-            match (&c.eph, c.eph_from_signal) {
-                (Some(_), true) => "decoded",
-                (Some(_), false) => "from --assist-nav",
+            match (&c.eph, c.eph_from_signal, &c.rejected) {
+                (_, _, Some(r)) => r.as_str(),
+                (Some(_), true, _) => "decoded",
+                (Some(_), false, _) => "from --assist-nav",
                 _ => "missing",
             }
         );

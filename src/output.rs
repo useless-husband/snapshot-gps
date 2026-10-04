@@ -242,14 +242,22 @@ pub fn write_all(dir: &Path, r: &RunResult, truth: Option<Geodetic>, extra: Vec<
     }
     // acquisition
     let mut w = create(dir, "acq.csv")?;
-    writeln!(w, "prn,detected,metric,threshold,doppler_hz,code_start_samples,peak_ratio,cn0_dbhz")?;
+    writeln!(w, "prn,detected,metric,threshold,doppler_hz,code_start_samples,peak_ratio,cn0_dbhz,xcorr_of")?;
     let mut acq = r.acq.clone();
     acq.sort_by_key(|a| a.prn);
     for a in &acq {
         writeln!(
             w,
-            "{},{},{:.2},{:.2},{:.1},{},{:.3},{:.1}",
-            a.prn, a.detected as u8, a.metric, a.threshold, a.doppler, a.code_start, a.peak_ratio, a.cn0
+            "{},{},{:.2},{:.2},{:.1},{},{:.3},{:.1},{}",
+            a.prn,
+            a.detected as u8,
+            a.metric,
+            a.threshold,
+            a.doppler,
+            a.code_start,
+            a.peak_ratio,
+            a.cn0,
+            a.xcorr_of.map(|p| p.to_string()).unwrap_or_default()
         )?;
     }
     // tracking: every millisecond for the first 2 s, then every 10 ms
@@ -289,6 +297,8 @@ pub fn write_all(dir: &Path, r: &RunResult, truth: Option<Geodetic>, extra: Vec<
                 ("polarity_inverted", J::Bool(c.polarity_inverted)),
                 ("subframes", J::Arr(c.subframes.iter().map(|s| J::n(s.sf.id as f64)).collect())),
                 ("parity_failures", J::n(c.parity_failures as f64)),
+                ("acq_xcorr_suspect_of", c.acq.xcorr_of.map(|p| J::n(p as f64)).unwrap_or(J::Null)),
+                ("rejected", c.rejected.as_ref().map(|r| J::s(r)).unwrap_or(J::Null)),
                 ("ephemeris_from_signal", J::Bool(c.eph_from_signal)),
                 ("has_ephemeris", J::Bool(c.eph.is_some())),
                 ("iode", c.eph.as_ref().map(|e| J::n(e.iode as f64)).unwrap_or(J::Null)),

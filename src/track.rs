@@ -8,8 +8,11 @@
 //!   aided by the carrier frequency (code Doppler = carrier Doppler / 1540).
 //! * Carrier: Costas PLL (atan(Q/I), insensitive to the 180 degree flips of
 //!   the data bits) with a second-order loop filter, assisted by a
-//!   first-order FLL (cross/dot discriminator). During pull-in only the FLL
-//!   runs, with a wide bandwidth, to remove the residual acquisition error.
+//!   first-order FLL (cross/dot discriminator). Hand-over from acquisition
+//!   leaves up to ~125 Hz of frequency error, more than a 15 Hz PLL can pull
+//!   in, so the first 200 ms run open loop and the error is measured from
+//!   the squared prompt values (`refine_frequency`); then 300 ms of FLL alone
+//!   remove what is left before the PLL closes.
 //! * C/N0: moments (M2M4) estimator over 200 ms of prompt values.
 //! * Lock: carrier lock from the de-biased cos(2 phase error); a channel
 //!   that stays unlocked for one second is dropped.
@@ -36,7 +39,10 @@ pub struct TrackConfig {
     pub dll_bw: f64,
     /// Early/late offset from prompt, chips (0.5 = one chip E-L spacing).
     pub el_spacing: f64,
-    /// Pull-in time with FLL only, ms.
+    /// Open-loop carrier frequency refinement at the start, ms (see
+    /// `refine_frequency`); 0 disables it.
+    pub refine_ms: usize,
+    /// Pull-in time with FLL only (after the refinement), ms.
     pub pullin_ms: usize,
     /// Stop after this many code periods (None = end of file).
     pub max_ms: Option<usize>,
@@ -48,10 +54,11 @@ impl Default for TrackConfig {
     fn default() -> Self {
         Self {
             pll_bw: 15.0,
-            fll_bw_pullin: 10.0,
-            fll_bw: 2.0,
+            fll_bw_pullin: 5.0,
+            fll_bw: 0.5,
             dll_bw: 1.0,
             el_spacing: 0.5,
+            refine_ms: 200,
             pullin_ms: 300,
             max_ms: None,
             lost_after_ms: 1000,
@@ -140,6 +147,38 @@ pub fn cn0_m2m4(ip: &[f32], qp: &[f32], t: f64) -> (f64, f64) {
     (cn0, cos2)
 }
 
+/// Estimate the residual carrier frequency from `p` (1 ms prompt values taken
+/// with a fixed carrier NCO) by squaring them, which removes the +-1 data
+/// bits, and finding the strongest line of the squared sequence's spectrum:
+/// it sits at twice the frequency error. A direct DFT over +-250 Hz in
+/// 0.5 Hz steps; resolution ~1/(2 * len) Hz.
+pub fn refine_frequency(p: &[Complex32]) -> f64 {
+    let z: Vec<(f64, f64)> = p
+        .iter()
+        .map(|v| {
+            let (a, b) = (v.re as f64, v.im as f64);
+            (a * a - b * b, 2.0 * a * b)
+        })
+        .collect();
+    let mut best = (0.0, f64::MIN);
+    let mut df = -250.0;
+    while df <= 250.0 {
+        let w = -2.0 * PI * 2.0 * df * 1e-3;
+        let (mut re, mut im) = (0.0, 0.0);
+        for (k, (a, b)) in z.iter().enumerate() {
+            let (s, c) = (w * k as f64).sin_cos();
+            re += a * c - b * s;
+            im += a * s + b * c;
+        }
+        let pw = re * re + im * im;
+        if pw > best.1 {
+            best = (df, pw);
+        }
+        df += 0.5;
+    }
+    best.0
+}
+
 /// Track one satellite from `start` to the end of the recording.
 pub fn track(sig: &Signal, start: TrackStart, cfg: &TrackConfig) -> Track {
     let fs = sig.fe.fs;
@@ -171,6 +210,8 @@ pub fn track(sig: &Signal, start: TrackStart, cfg: &TrackConfig) -> Track {
     let mut cos2 = 0.0f64;
     let mut unlocked_run = 0usize;
     let mut ever_locked = false;
+    let mut open_loop: Vec<Complex32> = Vec::with_capacity(cfg.refine_ms);
+    let pullin_end = cfg.refine_ms + cfg.pullin_ms;
     let max_ms = cfg.max_ms.unwrap_or(usize::MAX);
     let end;
     loop {
@@ -242,7 +283,14 @@ pub fn track(sig: &Signal, start: TrackStart, cfg: &TrackConfig) -> Track {
 
         // --- loop filters
         let n = epochs.len();
-        if n < cfg.pullin_ms {
+        if n < cfg.refine_ms {
+            // open loop: carrier NCO held at the acquisition frequency
+            open_loop.push(Complex32::new(ip, qp));
+            if n + 1 == cfg.refine_ms {
+                carr_freq += refine_frequency(&open_loop);
+                freq_state = carr_freq;
+            }
+        } else if n < pullin_end {
             let w0f = cfg.fll_bw_pullin / 0.25;
             freq_state += t * w0f * fll;
             carr_freq = freq_state;
@@ -263,11 +311,11 @@ pub fn track(sig: &Signal, start: TrackStart, cfg: &TrackConfig) -> Track {
             cn0 = c;
             cos2 = c2;
         }
-        let locked = n >= cfg.pullin_ms && cn0 > 25.0 && cos2 > 0.5;
+        let locked = n >= pullin_end && cn0 > 25.0 && cos2 > 0.5;
         if locked {
             ever_locked = true;
             unlocked_run = 0;
-        } else if n >= cfg.pullin_ms + 200 {
+        } else if n >= pullin_end + 200 {
             unlocked_run += 1;
         }
         epochs.push(Epoch {
