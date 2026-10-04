@@ -215,6 +215,46 @@ mod tests {
         assert!((st.ecc_anomaly - eph.e * st.ecc_anomaly.sin() - mk).abs() < 1e-12);
     }
 
+    /// IS-GPS-200 gives the relativistic correction both as F e sqrt(A) sin(E)
+    /// and as -2 (r . v) / c^2. The second form, computed here from positions
+    /// alone, checks the first (and its sign) independently.
+    #[test]
+    fn relativistic_term_matches_position_velocity_form() {
+        use crate::consts::C;
+        let mut eph = sample_eph();
+        eph.e = 0.015;
+        eph.af0 = 0.0;
+        eph.af1 = 0.0;
+        eph.tgd = 0.0;
+        for k in 0..12 {
+            let t = eph.toe + 1200.0 * k as f64;
+            let r = eph.position(t).pos;
+            // inertial velocity: difference of positions rotated into one frame
+            let rot = |p: Vec3, dt: f64| {
+                let a = OMEGA_E * dt;
+                [p[0] * a.cos() - p[1] * a.sin(), p[0] * a.sin() + p[1] * a.cos(), p[2]]
+            };
+            let p1 = rot(eph.position(t + 0.5).pos, 0.5);
+            let p0 = rot(eph.position(t - 0.5).pos, -0.5);
+            let v = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+            let alt = -2.0 * (r[0] * v[0] + r[1] * v[1] + r[2] * v[2]) / (C * C);
+            let ours = eph.clock_offset(t);
+            assert!((ours - alt).abs() < 0.05e-9, "t {t}: {ours:e} vs {alt:e}");
+            assert!(alt.abs() < 5e-8);
+        }
+    }
+
+    /// IS-GPS-200 20.3.3.3.3.2: an L1-only user applies (dt_sv)_L1 = dt_sv - T_GD.
+    #[test]
+    fn group_delay_convention() {
+        let eph = Ephemeris {
+            tgd: 1.0e-8,
+            sqrt_a: 5153.0,
+            ..Default::default()
+        };
+        assert!((eph.clock_offset(0.0) + 1.0e-8).abs() < 1e-15);
+    }
+
     #[test]
     fn clock_inverse() {
         let eph = sample_eph();

@@ -68,6 +68,37 @@ mod tests {
         assert!(troposphere(Geodetic::from_deg(45.0, 0.0, 3000.0), 1.5) < z * 0.75);
     }
 
+    /// The model's cosine has its maximum at 14:00 local time at the
+    /// ionospheric pierce point (IS-GPS-200 Figure 20-4): search the day for
+    /// the largest zenith delay and check when it occurs.
+    #[test]
+    fn klobuchar_peaks_at_1400_local_time() {
+        let iono = IonoParams {
+            alpha: [2.142e-8, 1.49e-8, -1.192e-7, -5.96e-8],
+            beta: [1.208e5, 3.277e4, -2.621e5, 1.311e5],
+        };
+        for lon in [-120.0, 0.0, 121.5] {
+            let g = Geodetic::from_deg(25.0, lon, 0.0);
+            let zen = std::f64::consts::FRAC_PI_2;
+            let (mut best_t, mut best) = (0.0, 0.0);
+            for k in 0..(86_400 / 60) {
+                let t = k as f64 * 60.0;
+                let d = klobuchar(&iono, g, 0.0, zen, t);
+                if d > best {
+                    best = d;
+                    best_t = t;
+                }
+            }
+            // local time of the pierce point (zenith: same longitude)
+            let local = (best_t + lon / 180.0 * 43_200.0).rem_euclid(86_400.0);
+            assert!(
+                (local - 50_400.0).abs() <= 120.0,
+                "lon {lon}: peak at local {:.2} h",
+                local / 3600.0
+            );
+        }
+    }
+
     #[test]
     fn klobuchar_night_floor_and_day_peak() {
         let iono = IonoParams {

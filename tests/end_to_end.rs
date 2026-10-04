@@ -26,8 +26,18 @@ fn check(fe: FrontEnd, seed: u64, label: &str) {
     let r = run(&sig, &rc);
     std::fs::remove_dir_all(&dir).ok();
 
-    // every satellite acquired, tracked, decoded; ephemeris exactly as sent
-    assert_eq!(r.channels.len(), 8, "{label} seed {seed}: channels");
+    // every satellite acquired, tracked, decoded; ephemeris exactly as sent.
+    // Extra channels (cross-correlation side lobes) may exist but must never
+    // carry an ephemeris into the solution.
+    for c in &r.channels {
+        if !cfg.sats.iter().any(|s| s.eph.prn == c.acq.prn) {
+            assert!(
+                c.eph.is_none() || c.rejected.is_some(),
+                "{label}: spurious PRN {} has an ephemeris",
+                c.acq.prn
+            );
+        }
+    }
     for sat in &cfg.sats {
         let ch = r
             .channels
@@ -50,6 +60,15 @@ fn check(fe: FrontEnd, seed: u64, label: &str) {
     assert!(r.iono_from_signal, "{label}: Klobuchar parameters not decoded");
     assert_eq!(r.week, Some(WEEK));
 
+    for f in &r.fixes {
+        for s in f.sats.iter().filter(|s| s.used) {
+            assert!(
+                cfg.sats.iter().any(|t| t.eph.prn == s.prn),
+                "{label}: PRN {} used but absent",
+                s.prn
+            );
+        }
+    }
     // position: error of the mean and spread of single fixes
     assert!(r.fixes.len() > 200, "{label}: only {} fixes", r.fixes.len());
     let truth = geodetic_to_ecef(rx());

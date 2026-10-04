@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  test:
+    name: build, lint, unit + synthetic end-to-end tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # pinned so that new lints in a future clippy cannot break the build
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+          components: rustfmt, clippy
+      - name: rustfmt
+        run: cargo fmt --check
+      - name: clippy (warnings are errors)
+        run: cargo clippy --release --all-targets -- -D warnings
+      - name: python scripts compile
+        run: python3 -m py_compile tools/plots.py tools/mutants.py
+      - name: tests (real-recording test reports SKIPPED without the data)
+        run: cargo test --release -j 4 -- --nocapture 2>&1 | tee test.log; test ${PIPESTATUS[0]} -eq 0
+        shell: bash
+      - name: synthetic recording -> position (make synth)
+        run: make synth JOBS=4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-run
+          path: |
+            out/synth/summary.json
+            out/synth/fixes.csv
+            test.log
+
+  real-data:
+    name: real recording (GNSS-SDR CTTC sample, downloaded and checksummed)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+      - uses: actions/cache@v4
+        with:
+          path: |
+            data/2013_04_04_GNSS_SIGNAL_at_CTTC_SPAIN.tar.gz
+            data/brdc0940.13n.Z
+            data/igs17344.sp3.Z
+          key: cttc-2013-04-04-d5b926ae
+      - name: download (1.1 GB from sourceforge; skipped with a reason if unavailable)
+        id: fetch
+        run: |
+          if sh scripts/fetch_data.sh; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::real-data run SKIPPED: the sample archive could not be downloaded or failed its checksum"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: real-recording test
+        if: steps.fetch.outputs.ok == 'true'
+        run: cargo test --release --test real_data -- --nocapture
+      - name: full run (make real)
+        if: steps.fetch.outputs.ok == 'true'
+        run: make real JOBS=4
+      - uses: actions/upload-artifact@v4
+        if: steps.fetch.outputs.ok == 'true'
+        with:
+          name: real-run
+          path: |
+            out/real/summary.json
+            out/real/fixes.csv
+            out/real-iono/summary.json

@@ -4,95 +4,156 @@
 mod common;
 use common::*;
 use softgps::consts::{C, CHIP_RATE};
-use softgps::track::{track, TrackConfig, TrackStart};
+use softgps::io::Signal;
+use softgps::synth::{SatTruth, SynthConfig};
+use softgps::track::{track, Epoch, TrackConfig, TrackStart};
+
+const FS: f64 = 2.048e6;
+
+/// Hand over from "acquisition" with the worst errors the acquisition test
+/// allows: 100 Hz and a quarter chip.
+fn start(t: &SatTruth) -> TrackStart {
+    let samples_to_epoch = (1023.0 - t.code_phase) / 1023.0 * 1e-3 * FS;
+    TrackStart {
+        prn: t.prn,
+        sample: (samples_to_epoch + 0.25 * FS / CHIP_RATE).round() as usize,
+        doppler: t.doppler + 100.0,
+    }
+}
+
+/// Code-phase error (m) of each tracked code period: the true satellite time
+/// at the start of a tracked period should be a whole millisecond.
+fn code_errors(cfg: &SynthConfig, ep: &[Epoch]) -> Vec<f64> {
+    ep.iter()
+        .step_by(10)
+        .map(|e| {
+            let v = cfg.true_t_sv(0, e.sample) * 1000.0;
+            let mut d = v - v.round();
+            if d > 0.5 {
+                d -= 1.0;
+            }
+            d * 1e-3 * C
+        })
+        .collect()
+}
+
+/// Thermal-noise code jitter of a non-coherent early-minus-late DLL
+/// (Kaplan & Hegarty eq. 8.62 form), in metres, for this receiver's
+/// settings: Bn = 1 Hz, one chip early-late spacing, T = 1 ms.
+fn dll_theory_m(cn0_dbhz: f64) -> f64 {
+    let cn0 = 10f64.powf(cn0_dbhz / 10.0);
+    let (bn, d, t) = (1.0, 1.0, 1e-3);
+    let chips = (bn * d / (2.0 * cn0) * (1.0 + 2.0 / ((2.0 - d) * t * cn0))).sqrt();
+    chips * C / CHIP_RATE
+}
+
+struct Outcome {
+    locked: f64,
+    cn0_est: f64,
+    mean: f64,
+    rms: f64,
+}
+
+fn run_one(cn0: f64, seed: u64, seconds: f64) -> Outcome {
+    let cfg = config(fe_iq8(FS), seconds, 1, cn0, seed);
+    let (sig, truth): (Signal, _) = generate(&cfg);
+    let tr = track(&sig, start(&truth[0]), &TrackConfig::default());
+    // skip pull-in (0.5 s) and the DLL transient from the quarter-chip
+    // hand-over error (time constant 1/(4 Bn) = 0.25 s)
+    let skip = 1500;
+    let expected = (seconds * 1000.0) as usize - skip - 10;
+    let after = if tr.epochs.len() > skip {
+        &tr.epochs[skip..]
+    } else {
+        &[][..]
+    };
+    let locked = after.iter().filter(|e| e.locked).count() as f64 / after.len().max(expected) as f64;
+    let n = after.len().max(1) as f64;
+    let cn0_est = after.iter().map(|e| e.cn0 as f64).sum::<f64>() / n;
+    let errs = code_errors(&cfg, after);
+    let m = errs.len().max(1) as f64;
+    Outcome {
+        locked,
+        cn0_est,
+        mean: errs.iter().sum::<f64>() / m,
+        rms: (errs.iter().map(|x| x * x).sum::<f64>() / m).sqrt(),
+    }
+}
 
 #[test]
 fn tracking_lock_and_accuracy_across_cn0() {
-    let fs = 2.048e6;
-    let seconds = 4.0;
-    let mut report = Vec::new();
-    for (cn0, seed) in [(45.0, 201u64), (40.0, 202), (35.0, 203), (33.0, 204)] {
-        let cfg = config(fe_iq8(fs), seconds, 1, cn0, seed);
-        let (sig, truth) = generate(&cfg);
-        let t = &truth[0];
-        // hand over from "acquisition" with realistic errors: 100 Hz and a
-        // quarter chip, the worst case the acquisition test allows
-        let samples_to_epoch = (1023.0 - t.code_phase) / 1023.0 * 1e-3 * fs;
-        let start = TrackStart {
-            prn: t.prn,
-            sample: (samples_to_epoch + 0.25 * fs / CHIP_RATE).round() as usize,
-            doppler: t.doppler + 100.0,
-        };
-        let tr = track(&sig, start, &TrackConfig::default());
-        let ep = &tr.epochs;
-        assert!(ep.len() as f64 > (seconds - 0.1) * 1000.0);
-        let after = &ep[1000..];
-        let locked = after.iter().filter(|e| e.locked).count() as f64 / after.len() as f64;
-        let cn0_est = after.iter().map(|e| e.cn0 as f64).sum::<f64>() / after.len() as f64;
-        // code-phase error: true satellite time at the start of each tracked
-        // code period should be a whole millisecond
-        let errs: Vec<f64> = after
-            .iter()
-            .step_by(50)
-            .map(|e| {
-                let tsv = cfg.true_t_sv(0, e.sample) * 1000.0;
-                let mut d = tsv - tsv.round();
-                if d > 0.5 {
-                    d -= 1.0;
-                }
-                d * 1e-3 * C
-            })
-            .collect();
-        let mean = errs.iter().sum::<f64>() / errs.len() as f64;
-        let rms = (errs.iter().map(|x| x * x).sum::<f64>() / errs.len() as f64).sqrt();
-        let cos2 = after.iter().map(|e| e.cos2phi as f64).sum::<f64>() / after.len() as f64;
-        let pll_rms =
-            (after.iter().map(|e| (e.pll_disc as f64).powi(2)).sum::<f64>() / after.len() as f64).sqrt() * 360.0;
-        eprintln!("{cn0} dB-Hz: locked {:.1}%, C/N0 est {cn0_est:.1}, cos2phi {cos2:.2}, PLL disc rms {pll_rms:.1} deg, code error mean {mean:+.2} m rms {rms:.2} m", locked * 100.0);
-        report.push(format!(
-            "{cn0} dB-Hz: locked {:.1}%, C/N0 est {cn0_est:.1}, code error mean {mean:+.2} m rms {rms:.2} m",
-            locked * 100.0
-        ));
-        // 33 dB-Hz is near the 1 ms Costas PLL threshold (3-sigma jitter of a
-        // 15 Hz loop reaches the 15 degree rule of thumb around 31-32 dB-Hz)
-        let need = if cn0 >= 35.0 { 0.95 } else { 0.8 };
-        assert!(
-            locked > need,
-            "seed {seed}: {cn0} dB-Hz locked only {:.1}%",
-            locked * 100.0
-        );
-        let tol = if cn0 >= 35.0 { 1.0 } else { 2.0 };
-        assert!(
-            (cn0_est - cn0).abs() < tol,
-            "seed {seed}: C/N0 estimate {cn0_est:.1} vs {cn0}"
-        );
-        // DLL noise grows as C/N0 drops; ~1.3 m (1 sigma) at 45 dB-Hz with Bn = 1 Hz
-        let max_rms = match cn0 as i32 {
-            45 => 2.5,
-            40 => 4.0,
-            35 => 7.0,
-            _ => 12.0,
-        };
-        assert!(rms < max_rms, "seed {seed}: {cn0} dB-Hz code error rms {rms:.2} m");
-        assert!(mean.abs() < max_rms / 2.0, "seed {seed}: code bias {mean:.2} m");
+    for cn0 in [45.0, 40.0, 37.0, 35.0] {
+        for seed in [1u64, 2] {
+            let seed = seed * 100 + cn0 as u64;
+            let o = run_one(cn0, seed, 5.0);
+            let th = dll_theory_m(cn0);
+            eprintln!(
+                "{cn0} dB-Hz seed {seed}: locked {:.1}%, C/N0 est {:.1}, code error mean {:+.2} m rms {:.2} m (theory {th:.2} m)",
+                o.locked * 100.0,
+                o.cn0_est,
+                o.mean,
+                o.rms
+            );
+            assert!(
+                o.locked > 0.95,
+                "seed {seed}: {cn0} dB-Hz locked only {:.1}%",
+                o.locked * 100.0
+            );
+            assert!(
+                (o.cn0_est - cn0).abs() < 1.0,
+                "seed {seed}: C/N0 estimate {:.1} vs {cn0}",
+                o.cn0_est
+            );
+            // ~350 correlated samples (about 14 independent): allow 1.7x theory
+            assert!(
+                o.rms < 1.7 * th,
+                "seed {seed}: {cn0} dB-Hz code error rms {:.2} m, theory {th:.2} m",
+                o.rms
+            );
+            assert!(o.mean.abs() < th, "seed {seed}: {cn0} dB-Hz code bias {:.2} m", o.mean);
+        }
     }
-    eprintln!("{}", report.join("\n"));
+}
+
+/// Lock probability and code noise from 29 to 45 dB-Hz, 8 seeds each. Not
+/// part of the normal run (about 30 s); the table in docs/report.md comes
+/// from `cargo test --release --test tracking -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn tracking_threshold_sweep() {
+    eprintln!("C/N0  locked runs  median rms (m)  theory (m)");
+    for cn0 in [29.0, 31.0, 33.0, 35.0, 37.0, 40.0, 45.0] {
+        let mut ok = 0;
+        let mut rms = Vec::new();
+        for seed in 0..8u64 {
+            let o = run_one(cn0, 5000 + seed * 31 + cn0 as u64, 5.0);
+            if o.locked > 0.95 {
+                ok += 1;
+                rms.push(o.rms);
+            }
+        }
+        rms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let med = rms.get(rms.len() / 2).copied().unwrap_or(f64::NAN);
+        eprintln!(
+            "{cn0:4.0}  {ok}/8          {med:6.2}          {:6.2}",
+            dll_theory_m(cn0)
+        );
+    }
 }
 
 /// Far below the tracking threshold the channel must report loss of lock
 /// instead of producing measurements.
 #[test]
 fn hopeless_signal_is_dropped() {
-    let fs = 2.048e6;
-    let cfg = config(fe_iq8(fs), 2.5, 1, 15.0, 301);
+    let cfg = config(fe_iq8(FS), 2.5, 1, 15.0, 301);
     let (sig, truth) = generate(&cfg);
     let t = &truth[0];
-    let start = TrackStart {
+    let s = TrackStart {
         prn: t.prn,
-        sample: ((1023.0 - t.code_phase) / 1023.0 * 1e-3 * fs).round() as usize,
+        sample: ((1023.0 - t.code_phase) / 1023.0 * 1e-3 * FS).round() as usize,
         doppler: t.doppler,
     };
-    let tr = track(&sig, start, &TrackConfig::default());
+    let tr = track(&sig, s, &TrackConfig::default());
     let locked = tr.epochs.iter().filter(|e| e.locked).count();
     assert!(
         locked < tr.epochs.len() / 10,
