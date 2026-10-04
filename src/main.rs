@@ -233,11 +233,15 @@ fn cmd_run(a: &Args) -> Result<(), String> {
         let cn0: Vec<f64> = ep.iter().filter(|e| e.locked).map(|e| e.cn0 as f64).collect();
         let ids: Vec<String> = c.subframes.iter().map(|s| s.sf.id.to_string()).collect();
         println!(
-            "  PRN {:2}  locked {:5.1}/{:5.1} s  C/N0 {:4.1} dB-Hz  subframes [{}]  parity errors {}  ephemeris {}",
+            "  PRN {:2}  locked {:5.1}/{:5.1} s  C/N0 {:>4} dB-Hz  subframes [{}]  parity errors {}  ephemeris {}",
             c.acq.prn,
             locked as f64 / 1000.0,
             ep.len() as f64 / 1000.0,
-            softgps::util::mean_std(&cn0).0,
+            if cn0.is_empty() {
+                "-".to_string()
+            } else {
+                format!("{:.1}", softgps::util::mean_std(&cn0).0)
+            },
             ids.join(" "),
             c.parity_failures,
             match (&c.eph, c.eph_from_signal, &c.rejected) {
