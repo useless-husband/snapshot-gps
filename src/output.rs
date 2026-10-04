@@ -145,7 +145,11 @@ pub fn summarise(r: &RunResult, truth: Option<Geodetic>) -> Option<Summary> {
         mean_h: None,
         err_of_mean_3d: None,
     };
-    if let Some(g) = truth {
+    if let Some(mut g) = truth {
+        let horizontal_only = g.h.is_nan();
+        if horizontal_only {
+            g.h = s.mean_geo.h;
+        }
         let t = geodetic_to_ecef(g);
         let enu: Vec<Vec3> = r.fixes.iter().map(|f| ecef_to_enu(f.pos, t)).collect();
         let b = [0, 1, 2].map(|k| enu.iter().map(|e| e[k]).sum::<f64>() / n);
@@ -157,8 +161,20 @@ pub fn summarise(r: &RunResult, truth: Option<Geodetic>) -> Option<Summary> {
         s.rms_3d = Some((h2 + v2).sqrt());
         s.mean_h = Some(enu.iter().map(|e| (e[0] * e[0] + e[1] * e[1]).sqrt()).sum::<f64>() / n);
         s.err_of_mean_3d = Some((b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).sqrt());
+        if horizontal_only {
+            s.rms_v = None;
+            s.rms_3d = None;
+            s.err_of_mean_3d = None;
+            s.bias_enu = Some([b[0], b[1], f64::NAN]);
+        }
     }
     Some(s)
+}
+
+/// Rotate an ECEF vector into east/north/up at `at`.
+pub fn enu_vec(v: Vec3, at: Vec3) -> Vec3 {
+    let m = crate::coords::enu_matrix(ecef_to_geodetic(at));
+    [0, 1, 2].map(|i| m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2])
 }
 
 fn create(dir: &Path, name: &str) -> std::io::Result<std::io::BufWriter<std::fs::File>> {
@@ -168,19 +184,25 @@ fn create(dir: &Path, name: &str) -> std::io::Result<std::io::BufWriter<std::fs:
 
 /// Write fixes.csv, tracking CSVs (decimated), acq.csv and summary.json.
 pub fn write_all(dir: &Path, r: &RunResult, truth: Option<Geodetic>, extra: Vec<(&str, J)>) -> std::io::Result<()> {
-    let tref = truth.map(geodetic_to_ecef).or_else(|| summarise(r, None).map(|s| s.mean));
+    let mean_h = summarise(r, None).map(|s| s.mean_geo.h).unwrap_or(0.0);
+    let truth_filled = truth.map(|g| if g.h.is_nan() { Geodetic { h: mean_h, ..g } } else { g });
+    let tref = truth_filled.map(geodetic_to_ecef).or_else(|| summarise(r, None).map(|s| s.mean));
     // fixes
     let mut w = create(dir, "fixes.csv")?;
-    writeln!(w, "t_rel_s,t_rcv_sow,x,y,z,lat_deg,lon_deg,h_m,east_m,north_m,up_m,clock_bias_m,nsat,gdop,pdop,hdop,vdop,tdop,rms_residual_m")?;
+    writeln!(w, "t_rel_s,t_rcv_sow,x,y,z,lat_deg,lon_deg,h_m,east_m,north_m,up_m,clock_bias_m,nsat,gdop,pdop,hdop,vdop,tdop,rms_residual_m,v_east,v_north,v_up,clock_drift_ppm")?;
     let fs_t0 = r.fix_samples.first().copied().unwrap_or(0.0);
     for (f, ns) in r.fixes.iter().zip(&r.fix_samples) {
         let g = ecef_to_geodetic(f.pos);
         let e = tref.map(|t| ecef_to_enu(f.pos, t)).unwrap_or([0.0; 3]);
         let used: Vec<f64> = f.sats.iter().filter(|s| s.used).map(|s| s.residual).collect();
         let rms = (used.iter().map(|x| x * x).sum::<f64>() / used.len() as f64).sqrt();
+        let (ve, dr) = match &f.velocity {
+            Some(v) => (enu_vec(v.vel, f.pos), v.drift / crate::consts::C * 1e6),
+            None => ([f64::NAN; 3], f64::NAN),
+        };
         writeln!(
             w,
-            "{:.4},{:.6},{:.3},{:.3},{:.3},{:.9},{:.9},{:.3},{:.3},{:.3},{:.3},{:.3},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3}",
+            "{:.4},{:.6},{:.3},{:.3},{:.3},{:.9},{:.9},{:.3},{:.3},{:.3},{:.3},{:.3},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.4},{:.4},{:.4},{:.5}",
             (ns - fs_t0) / r.fs,
             f.t_rcv,
             f.pos[0],
@@ -199,7 +221,11 @@ pub fn write_all(dir: &Path, r: &RunResult, truth: Option<Geodetic>, extra: Vec<
             f.hdop,
             f.vdop,
             f.tdop,
-            rms
+            rms,
+            ve[0],
+            ve[1],
+            ve[2],
+            dr
         )?;
     }
     // per-satellite residuals over time
@@ -301,6 +327,9 @@ pub fn write_all(dir: &Path, r: &RunResult, truth: Option<Geodetic>, extra: Vec<
             .flat_map(|f| f.sats.iter().filter(|s| s.used).map(|s| s.residual))
             .collect();
         let rms_res = (res.iter().map(|x| x * x).sum::<f64>() / res.len().max(1) as f64).sqrt();
+        let speeds: Vec<f64> = r.fixes.iter().filter_map(|f| f.velocity.map(|v| crate::coords::norm(v.vel))).collect();
+        let drifts: Vec<f64> = r.fixes.iter().filter_map(|f| f.velocity.map(|v| v.drift / crate::consts::C * 1e6)).collect();
+        let vres: Vec<f64> = r.fixes.iter().filter_map(|f| f.velocity.map(|v| v.rms_residual)).collect();
         kv.push((
             "position",
             J::obj(vec![
@@ -316,6 +345,10 @@ pub fn write_all(dir: &Path, r: &RunResult, truth: Option<Geodetic>, extra: Vec<
                 ("mean_hdop", J::n(mean_std(&dops).0)),
                 ("mean_vdop", J::n(mean_std(&vdops).0)),
                 ("rms_residual_m", J::n(rms_res)),
+                ("mean_speed_m_s", J::n(mean_std(&speeds).0)),
+                ("rms_speed_m_s", J::n((speeds.iter().map(|x| x * x).sum::<f64>() / speeds.len().max(1) as f64).sqrt())),
+                ("mean_clock_drift_ppm", J::n(mean_std(&drifts).0)),
+                ("rms_doppler_residual_m_s", J::n(mean_std(&vres).0)),
             ]),
         ));
         if let (Some(t), Some(b)) = (truth, s.bias_enu) {
@@ -328,11 +361,11 @@ pub fn write_all(dir: &Path, r: &RunResult, truth: Option<Geodetic>, extra: Vec<
                     ("mean_offset_east_m", J::n(b[0])),
                     ("mean_offset_north_m", J::n(b[1])),
                     ("mean_offset_up_m", J::n(b[2])),
-                    ("error_of_mean_position_3d_m", J::n(s.err_of_mean_3d.unwrap())),
+                    ("error_of_mean_position_3d_m", s.err_of_mean_3d.map(J::n).unwrap_or(J::Null)),
                     ("error_of_mean_position_h_m", J::n((b[0] * b[0] + b[1] * b[1]).sqrt())),
                     ("rms_horizontal_m", J::n(s.rms_h.unwrap())),
-                    ("rms_vertical_m", J::n(s.rms_v.unwrap())),
-                    ("rms_3d_m", J::n(s.rms_3d.unwrap())),
+                    ("rms_vertical_m", s.rms_v.map(J::n).unwrap_or(J::Null)),
+                    ("rms_3d_m", s.rms_3d.map(J::n).unwrap_or(J::Null)),
                 ]),
             ));
         }

@@ -71,6 +71,8 @@ pub struct AcqResult {
     pub peak_ratio: f64,
     /// Rough C/N0 from the peak, dB-Hz.
     pub cn0: f64,
+    /// Input samples zeroed by the pulse blanker.
+    pub blanked: usize,
 }
 
 /// Upper tail of the Gamma(k, 1) distribution for integer k:
@@ -104,10 +106,39 @@ pub fn gamma_q_inv(k: usize, p: f64) -> f64 {
     0.5 * (lo + hi)
 }
 
+/// Pulse blanking: zero every sample whose I or Q exceeds 8 robust standard
+/// deviations (estimated from the median absolute value, sigma = MAD / 0.6745).
+/// For Gaussian noise that never happens (p < 1e-15), so it costs nothing on
+/// clean data, but a single burst (an ADC start-up transient, a radar or DME
+/// pulse) would otherwise leak into every code phase and Doppler bin and
+/// break the noise model the threshold relies on. Returns the count blanked.
+pub fn blank_pulses(x: &mut [Complex32], complex: bool) -> usize {
+    let mut mags: Vec<f32> = x.iter().map(|v| v.re.abs()).collect();
+    if complex {
+        mags.extend(x.iter().map(|v| v.im.abs()));
+    }
+    let mid = mags.len() / 2;
+    let med = *mags.select_nth_unstable_by(mid, |a, b| a.partial_cmp(b).unwrap()).1;
+    let limit = 8.0 * med / 0.6745;
+    if limit <= 0.0 {
+        return 0;
+    }
+    let mut n = 0;
+    for v in x.iter_mut() {
+        if v.re.abs() > limit || v.im.abs() > limit {
+            *v = Complex32::new(0.0, 0.0);
+            n += 1;
+        }
+    }
+    n
+}
+
 /// Shared pre-computation for one search: FFTs of every Doppler-wiped block.
 pub struct Searcher {
     n: usize,
     bins: Vec<f64>,
+    /// Samples zeroed by the pulse blanker.
+    pub blanked: usize,
     /// [bin][block] -> FFT of the wiped block
     blocks: Vec<Vec<Vec<Complex32>>>,
     ifft: Arc<dyn Fft<f32>>,
@@ -130,6 +161,7 @@ impl Searcher {
         let mut raw = vec![Complex32::new(0.0, 0.0); n * cfg.noncoherent];
         let got = sig.read(cfg.start_sample, &mut raw);
         assert!(got == raw.len(), "not enough samples for acquisition");
+        let blanked = blank_pulses(&mut raw, sig.fe.format.is_complex());
         let f_if = sig.fe.f_if;
         let compute_bin = |f: f64| -> Vec<Vec<Complex32>> {
             (0..cfg.noncoherent)
@@ -165,6 +197,7 @@ impl Searcher {
         Self {
             n,
             bins,
+            blanked,
             blocks,
             ifft,
             fft,
@@ -211,49 +244,61 @@ impl Searcher {
     /// Search one PRN and apply the detector.
     pub fn search(&self, prn: u8) -> AcqResult {
         let grid = self.grid(prn);
-        evaluate(prn, &grid, &self.bins, self.n, self.fs, &self.cfg)
+        let mut r = evaluate(prn, &grid, &self.bins, self.n, self.fs, &self.cfg);
+        r.blanked = self.blanked;
+        r
     }
 }
 
 /// Peak picking, noise estimate and threshold test on a finished grid.
 pub fn evaluate(prn: u8, grid: &[Vec<f32>], bins: &[f64], n: usize, fs: f64, cfg: &AcqConfig) -> AcqResult {
     let k = cfg.noncoherent;
-    let (mut bi, mut ti, mut peak) = (0usize, 0usize, f32::MIN);
+    let spc = fs / CHIP_RATE; // samples per chip
+    let excl = (2.0 * spc).ceil() as usize + 1;
+    let circ = |a: usize, b: usize| {
+        let d = a.abs_diff(b);
+        d.min(n - d)
+    };
+    // Noise variance per Doppler bin (cell-averaging CFAR along code phase):
+    // mean of the bin excluding +-2 chips around its own maximum. Estimating
+    // per bin rather than over the whole grid keeps the false-alarm rate when
+    // narrow-band interference raises the floor of a few bins only.
+    let s2: Vec<f64> = grid
+        .iter()
+        .map(|row| {
+            let (am, _) = row
+                .iter()
+                .enumerate()
+                .fold((0, f32::MIN), |acc, (t, v)| if *v > acc.1 { (t, *v) } else { acc });
+            let (mut sum, mut cnt) = (0.0f64, 0usize);
+            for (t, v) in row.iter().enumerate() {
+                if circ(t, am) > excl {
+                    sum += *v as f64;
+                    cnt += 1;
+                }
+            }
+            (sum / cnt.max(1) as f64 / k as f64).max(1e-30)
+        })
+        .collect();
+    let (mut bi, mut ti, mut metric) = (0usize, 0usize, f64::MIN);
     for (b, row) in grid.iter().enumerate() {
         for (t, v) in row.iter().enumerate() {
-            if *v > peak {
-                peak = *v;
+            let m = *v as f64 / s2[b];
+            if m > metric {
+                metric = m;
                 bi = b;
                 ti = t;
             }
         }
     }
-    // exclude +-2 chips around the peak in every bin when estimating noise
-    let spc = fs / CHIP_RATE; // samples per chip
-    let excl = (2.0 * spc).ceil() as usize + 1;
-    let near = |t: usize| {
-        let d = t.abs_diff(ti);
-        d.min(n - d) <= excl
-    };
-    let (mut sum, mut cnt) = (0.0f64, 0usize);
-    let mut second = 0.0f32;
     let one_chip = spc.ceil() as usize + 1;
-    for row in grid.iter() {
-        for (t, v) in row.iter().enumerate() {
-            if !near(t) {
-                sum += *v as f64;
-                cnt += 1;
-            }
-        }
-    }
+    let mut second = 0.0f64;
     for (t, v) in grid[bi].iter().enumerate() {
-        let d = t.abs_diff(ti);
-        if d.min(n - d) > one_chip && *v > second {
-            second = *v;
+        if circ(t, ti) > one_chip && (*v as f64) > second {
+            second = *v as f64;
         }
     }
-    let s2 = sum / cnt.max(1) as f64 / k as f64;
-    let metric = peak as f64 / s2;
+    let peak = grid[bi][ti] as f64;
     let ncells = (grid.len() * n) as f64;
     let pfa_cell = 1.0 - (1.0 - cfg.pfa).powf(1.0 / ncells);
     let threshold = gamma_q_inv(k, pfa_cell);
@@ -280,8 +325,9 @@ pub fn evaluate(prn: u8, grid: &[Vec<f32>], bins: &[f64], n: usize, fs: f64, cfg
         code_start: ti % (samples_per_code.round() as usize).max(1),
         metric,
         threshold,
-        peak_ratio: peak as f64 / second.max(1e-30) as f64,
+        peak_ratio: peak / second.max(1e-30),
         cn0,
+        blanked: 0,
     }
 }
 
@@ -309,6 +355,22 @@ pub fn acquire(sig: &Signal, prns: &[u8], cfg: &AcqConfig) -> Vec<AcqResult> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blanker_removes_bursts_only() {
+        let mut rng = crate::util::Rng::new(1);
+        let mut x: Vec<Complex32> = (0..10_000)
+            .map(|_| Complex32::new(rng.gauss() as f32 * 100.0, rng.gauss() as f32 * 100.0))
+            .collect();
+        let clean = x.clone();
+        assert_eq!(blank_pulses(&mut x, true), 0);
+        assert_eq!(x, clean);
+        for k in 500..508 {
+            x[k] = Complex32::new(6000.0, -5000.0);
+        }
+        assert_eq!(blank_pulses(&mut x, true), 8);
+        assert_eq!(x[503], Complex32::new(0.0, 0.0));
+    }
 
     #[test]
     fn gamma_tail_matches_closed_forms() {

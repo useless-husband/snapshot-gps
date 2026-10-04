@@ -37,7 +37,8 @@ run options:
   --threads N        worker threads                            (default 4)
   --fix-interval MS  spacing of position fixes                 (default 100)
   --week-base W      resolve the 10-bit week into [W, W+1024)  (default 1500)
-  --truth LAT,LON,H  reference position for error statistics
+  --truth LAT,LON[,H] reference position for error statistics
+                     (without H only the horizontal error is reported)
   --truth-json FILE  reference position from a synth truth file
   --ref-nav FILE     RINEX 2 nav file to compare decoded ephemerides with
   --ref-sp3 FILE     SP3 precise orbit file to compare orbits with
@@ -47,7 +48,7 @@ run options:
   --out DIR          output directory                          (default out)
 
 synth options:
-  --format F --fs HZ --if HZ --seconds S (default i8iq, 2.048e6, 0, 21)
+  --format F --fs HZ --if HZ --seconds S (default i8iq, 2.048e6, 0, 27)
   --lat --lon --h    receiver position (default 25.0174 121.5398 30)
   --cn0 DB[,DB...]   C/N0 per satellite                        (default 45)
   --nsat N           at most N satellites                      (default 8)
@@ -56,7 +57,7 @@ synth options:
   --clock-bias S     receiver clock bias                       (default 2.5e-4)
   --clock-drift X    receiver clock drift s/s                  (default 0)
   --sigma A          noise std per component, ADC units        (default 12)
-  --seed N           noise and constellation seed              (default 1)
+  --seed N           noise and constellation seed              (default 4)
   --no-iono --no-tropo
   --truth FILE       write the ground truth as JSON
 ";
@@ -114,11 +115,13 @@ fn parse_prns(s: &str) -> Result<Vec<u8>, String> {
 
 fn parse_truth(a: &Args) -> Result<Option<Geodetic>, String> {
     if let Some(t) = a.get("truth") {
-        let v: Vec<f64> = t.split(',').map(|x| x.trim().parse::<f64>()).collect::<Result<_, _>>().map_err(|_| "--truth LAT,LON,H")?;
-        if v.len() != 3 {
-            return Err("--truth needs LAT,LON,H".into());
-        }
-        return Ok(Some(Geodetic::from_deg(v[0], v[1], v[2])));
+        let v: Vec<f64> = t.split(',').map(|x| x.trim().parse::<f64>()).collect::<Result<_, _>>().map_err(|_| "--truth LAT,LON[,H]")?;
+        return match v.len() {
+            3 => Ok(Some(Geodetic::from_deg(v[0], v[1], v[2]))),
+            // no documented height: horizontal error only
+            2 => Ok(Some(Geodetic::from_deg(v[0], v[1], f64::NAN))),
+            _ => Err("--truth needs LAT,LON or LAT,LON,H".into()),
+        };
     }
     if let Some(f) = a.get("truth-json") {
         let text = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
@@ -193,7 +196,13 @@ fn cmd_run(a: &Args) -> Result<(), String> {
     let wall = t_all.elapsed().as_secs_f64();
     let processed = cfg.track.max_ms.map(|m| m as f64 / 1000.0).unwrap_or(sig.duration()).min(sig.duration());
 
-    println!("\nacquisition ({:.2} s): {} of {} PRNs detected", r.times.acquisition, r.acq.iter().filter(|x| x.detected).count(), r.acq.len());
+    println!(
+        "\nacquisition ({:.2} s): {} of {} PRNs detected ({} impulsive samples blanked)",
+        r.times.acquisition,
+        r.acq.iter().filter(|x| x.detected).count(),
+        r.acq.len(),
+        r.acq.first().map(|x| x.blanked).unwrap_or(0)
+    );
     for x in r.acq.iter().filter(|x| x.detected) {
         println!(
             "  PRN {:2}  Doppler {:+8.1} Hz  code start {:5} samples  metric {:7.1} (threshold {:.1})  ~{:.0} dB-Hz",
@@ -314,18 +323,27 @@ fn cmd_run(a: &Args) -> Result<(), String> {
             s.std_enu[0], s.std_enu[1], s.std_enu[2], f0.gdop, f0.pdop, f0.hdop, f0.vdop, f0.sats.iter().filter(|x| x.used).count()
         );
         if let (Some(b), Some(t)) = (s.bias_enu, truth) {
+            let h = (b[0] * b[0] + b[1] * b[1]).sqrt();
+            if t.h.is_nan() {
+                println!(
+                    "  error vs reference ({:.7}, {:.7}, horizontal only): mean offset E {:+.1} N {:+.1} m = {:.1} m; RMS of single fixes {:.1} m",
+                    t.lat.to_degrees(), t.lon.to_degrees(), b[0], b[1], h, s.rms_h.unwrap()
+                );
+            } else {
+                println!(
+                    "  error vs reference ({:.7}, {:.7}, {:.1} m): mean offset E {:+.1} N {:+.1} U {:+.1} m, horizontal {:.1} m, 3-D {:.1} m; RMS of single fixes: H {:.1} m, 3-D {:.1} m",
+                    t.lat.to_degrees(), t.lon.to_degrees(), t.h, b[0], b[1], b[2], h,
+                    s.err_of_mean_3d.unwrap(), s.rms_h.unwrap(), s.rms_3d.unwrap()
+                );
+            }
+        }
+        let vs: Vec<f64> = r.fixes.iter().filter_map(|f| f.velocity.map(|v| softgps::coords::norm(v.vel))).collect();
+        let ds: Vec<f64> = r.fixes.iter().filter_map(|f| f.velocity.map(|v| v.drift / softgps::consts::C * 1e6)).collect();
+        if !vs.is_empty() {
             println!(
-                "  error vs reference ({:.6}, {:.6}, {:.1} m): mean offset E {:+.1} N {:+.1} U {:+.1} m, horizontal {:.1} m, 3-D {:.1} m; RMS of single fixes: H {:.1} m, 3-D {:.1} m",
-                t.lat.to_degrees(),
-                t.lon.to_degrees(),
-                t.h,
-                b[0],
-                b[1],
-                b[2],
-                (b[0] * b[0] + b[1] * b[1]).sqrt(),
-                s.err_of_mean_3d.unwrap(),
-                s.rms_h.unwrap(),
-                s.rms_3d.unwrap()
+                "  velocity from Doppler: mean speed {:.3} m/s (static antenna -> ~0); receiver clock drift {:+.3} ppm",
+                softgps::util::mean_std(&vs).0,
+                softgps::util::mean_std(&ds).0
             );
         }
     } else {
@@ -353,7 +371,7 @@ fn cmd_synth(a: &Args) -> Result<(), String> {
     let rx = Geodetic::from_deg(a.f64("lat", 25.0174)?, a.f64("lon", 121.5398)?, a.f64("h", 30.0)?);
     let week = a.f64("week", 2400.0)? as u32;
     let sow = a.f64("start-sow", 367_198.0)?;
-    let seed = a.f64("seed", 1.0)? as u64;
+    let seed = a.f64("seed", 4.0)? as u64;
     let nsat = a.f64("nsat", 8.0)? as usize;
     let cn0s: Vec<f64> = a
         .get("cn0")
@@ -371,7 +389,7 @@ fn cmd_synth(a: &Args) -> Result<(), String> {
         .collect();
     let cfg = SynthConfig {
         fe,
-        duration: a.f64("seconds", 21.0)?,
+        duration: a.f64("seconds", 27.0)?,
         start_sow: sow,
         week,
         rx,

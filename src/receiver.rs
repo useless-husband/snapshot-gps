@@ -6,7 +6,7 @@ use crate::consts::C;
 use crate::ephem::Ephemeris;
 use crate::io::Signal;
 use crate::navmsg::{bit_sync, decode_ephemeris, decode_page18, frame_sync, integrate_bits, IonoParams, Page18, Subframe};
-use crate::pvt::{solve, Fix, Obs, PvtOptions};
+use crate::pvt::{solve, solve_velocity, Fix, Obs, PvtOptions};
 use crate::track::{track_all, Track, TrackConfig, TrackStart};
 use std::time::Instant;
 
@@ -88,6 +88,19 @@ impl Channel {
         }
         let frac = (n - ep[k].sample) / (ep[k + 1].sample - ep[k].sample);
         Some(t0 + (k as f64 - k0 as f64) * 1e-3 + frac * 1e-3)
+    }
+
+    /// Carrier Doppler (Hz) around sample `n`: the NCO frequency averaged
+    /// over the 50 code periods centred on it (the PLL's proportional path
+    /// makes single-period values jitter by several Hz).
+    pub fn doppler_at(&self, n: f64) -> Option<f64> {
+        let ep = &self.track.epochs;
+        let k = ep.partition_point(|e| e.sample <= n);
+        if k < 26 || k + 25 >= ep.len() || !ep[k - 1].locked {
+            return None;
+        }
+        let w = &ep[k - 26..k + 24];
+        Some(w.iter().map(|e| e.doppler as f64).sum::<f64>() / w.len() as f64)
     }
 
     pub fn cn0_at(&self, n: f64) -> f64 {
@@ -301,6 +314,11 @@ pub fn run(sig: &Signal, cfg: &ReceiverConfig) -> RunResult {
                             f = f2;
                         }
                     }
+                    let dops: Vec<(u8, f64)> = usable
+                        .iter()
+                        .filter_map(|c| c.doppler_at(n).map(|d| (c.acq.prn, d)))
+                        .collect();
+                    f.velocity = solve_velocity(&f, &dops, &lookup, &obs);
                     x = [f.pos[0], f.pos[1], f.pos[2], f.clock_bias];
                     fixes.push(f);
                     fix_samples.push(n);

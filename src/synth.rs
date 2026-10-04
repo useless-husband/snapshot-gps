@@ -270,9 +270,10 @@ impl SynthConfig {
     }
 }
 
-/// Build a 24-satellite constellation (6 planes, 55 degrees inclination) with
-/// ephemerides referenced to `toe`, and return the quantised ephemerides of
-/// the satellites above `mask_deg` at the receiver at time `sow`.
+/// Build a 30-satellite constellation (6 planes of 5, 55 degrees inclination)
+/// with ephemerides referenced to the nearest even hour, and return the
+/// quantised ephemerides of the satellites above `mask_deg` at the receiver
+/// at time `sow`, highest elevation first.
 pub fn visible_constellation(rx: Geodetic, week: u32, sow: f64, mask_deg: f64, seed: u64) -> Vec<Ephemeris> {
     let mut rng = Rng::new(seed);
     let toe = ((sow / 7200.0).round() * 7200.0).rem_euclid(crate::consts::WEEK_S);
@@ -280,7 +281,7 @@ pub fn visible_constellation(rx: Geodetic, week: u32, sow: f64, mask_deg: f64, s
     let mut out = Vec::new();
     let mut prn = 1u8;
     for plane in 0..6 {
-        for slot in 0..4 {
+        for slot in 0..5 {
             let mut e = Ephemeris {
                 prn,
                 week,
@@ -295,7 +296,7 @@ pub fn visible_constellation(rx: Geodetic, week: u32, sow: f64, mask_deg: f64, s
                 i0: (55.0f64 + 2.0 * (rng.uniform() - 0.5)).to_radians(),
                 omega0: (plane as f64 * 60.0 + 10.0 * rng.uniform() - 180.0).to_radians(),
                 omega: (360.0 * rng.uniform() - 180.0).to_radians(),
-                m0: ((slot as f64 * 90.0 + plane as f64 * 15.0 + 20.0 * rng.uniform()) % 360.0 - 180.0).to_radians(),
+                m0: ((slot as f64 * 72.0 + plane as f64 * 12.0 + 20.0 * rng.uniform()) % 360.0 - 180.0).to_radians(),
                 dn: 4.5e-9 + 1e-10 * rng.gauss(),
                 omega_dot: -8.0e-9 + 2e-10 * rng.gauss(),
                 idot: 2e-10 * rng.gauss(),
@@ -315,12 +316,13 @@ pub fn visible_constellation(rx: Geodetic, week: u32, sow: f64, mask_deg: f64, s
             let sat = e.position(sow - 0.075).pos;
             let (_, el) = az_el(rxe, sat);
             if el.to_degrees() > mask_deg {
-                out.push(e);
+                out.push((el, e));
             }
             prn += 1;
         }
     }
-    out
+    out.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+    out.into_iter().map(|(_, e)| e).collect()
 }
 
 #[cfg(test)]

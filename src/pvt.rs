@@ -40,6 +40,8 @@ pub struct SatSolution {
 pub struct Fix {
     /// Receiver clock reading at the measurement, s of week.
     pub t_rcv: f64,
+    /// Velocity and clock drift from Doppler, if computed.
+    pub velocity: Option<Velocity>,
     pub pos: Vec3,
     /// Receiver clock bias, m (multiply by 1/c for seconds).
     pub clock_bias: f64,
@@ -205,6 +207,7 @@ pub fn solve(
     let (e, n, u, t) = (qe[0][0], qe[1][1], qe[2][2], q[3][3]);
     Some(Fix {
         t_rcv,
+        velocity: None,
         pos: rx,
         clock_bias: x[3],
         gdop: (e + n + u + t).sqrt(),
@@ -214,6 +217,69 @@ pub fn solve(
         tdop: t.sqrt(),
         sats: sols,
         iterations,
+    })
+}
+
+/// Receiver velocity (ECEF, m/s) and clock drift (m/s, i.e. c times s/s)
+/// from carrier Doppler, given a position fix.
+///
+/// Model: -c f_D / f_L1 = (v_sat - v_rx) . e + c (drift_rx - drift_sat),
+/// with e the unit line-of-sight vector. Satellite velocity comes from
+/// differencing the ephemeris positions over +-0.5 s, its clock drift from
+/// differencing the clock model.
+#[derive(Clone, Copy, Debug)]
+pub struct Velocity {
+    pub vel: Vec3,
+    pub drift: f64,
+    pub rms_residual: f64,
+}
+
+pub fn solve_velocity(
+    fix: &Fix,
+    dopplers: &[(u8, f64)],
+    ephs: &dyn Fn(u8) -> Option<Ephemeris>,
+    obs: &[Obs],
+) -> Option<Velocity> {
+    use crate::consts::F_L1;
+    let mut h = Vec::new();
+    let mut y = Vec::new();
+    for (prn, fd) in dopplers {
+        let Some(s) = fix.sats.iter().find(|s| s.prn == *prn && s.used) else { continue };
+        let Some(eph) = ephs(*prn) else { continue };
+        let Some(o) = obs.iter().find(|o| o.prn == *prn) else { continue };
+        let t = eph.sv_time_to_gps(o.t_sv);
+        let p0 = eph.position(t - 0.5).pos;
+        let p1 = eph.position(t + 0.5).pos;
+        let vs = sub(p1, p0);
+        let ds = eph.clock_offset(t + 0.5) - eph.clock_offset(t - 0.5);
+        let pos = eph.position(t).pos;
+        let tau = norm(sub(pos, fix.pos)) / C;
+        let d = sub(earth_rotation(pos, tau), fix.pos);
+        let r = norm(d);
+        let e = [d[0] / r, d[1] / r, d[2] / r];
+        let _ = s;
+        // y = -c fD/fL1 - vs.e + c ds  =  -vr.e + drift
+        let yy = -C * fd / F_L1 - (vs[0] * e[0] + vs[1] * e[1] + vs[2] * e[2]) + C * ds;
+        h.push([-e[0], -e[1], -e[2], 1.0]);
+        y.push(yy);
+    }
+    if h.len() < 4 {
+        return None;
+    }
+    let (x, _) = crate::util::least_squares4(&h, &y)?;
+    let res: f64 = h
+        .iter()
+        .zip(&y)
+        .map(|(r, yy)| {
+            let m = r[0] * x[0] + r[1] * x[1] + r[2] * x[2] + x[3];
+            (yy - m) * (yy - m)
+        })
+        .sum::<f64>()
+        / h.len() as f64;
+    Some(Velocity {
+        vel: [x[0], x[1], x[2]],
+        drift: x[3],
+        rms_residual: res.sqrt(),
     })
 }
 
