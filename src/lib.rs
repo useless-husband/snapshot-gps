@@ -1,7 +1,7 @@
 //! snapshot-gps: a GPS position fix from a few milliseconds of raw signal.
 //!
 //! Two receivers share this crate. The headline is the snapshot receiver in
-//! [`snap`]: it takes 1-12 ms of samples, a coarse time and a coarse prior
+//! [`snapshot`]: it takes 1-12 ms of samples, a coarse time and a coarse prior
 //! position, acquires code phases with the help of broadcast ephemerides
 //! downloaded separately, and solves coarse-time navigation. The second is a
 //! conventional tracking receiver (acquisition, tracking loops, navigation
@@ -25,6 +25,7 @@ pub mod output;
 pub mod pvt;
 pub mod receiver;
 pub mod rinex;
+pub mod snapshot;
 pub mod synth;
 pub mod track;
 pub mod util;

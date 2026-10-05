@@ -191,7 +191,7 @@ pub fn write_all(dir: &Path, r: &RunResult, truth: Option<Geodetic>, extra: Vec<
         .or_else(|| summarise(r, None).map(|s| s.mean));
     // fixes
     let mut w = create(dir, "fixes.csv")?;
-    writeln!(w, "t_rel_s,t_rcv_sow,x,y,z,lat_deg,lon_deg,h_m,east_m,north_m,up_m,clock_bias_m,nsat,gdop,pdop,hdop,vdop,tdop,rms_residual_m,v_east,v_north,v_up,clock_drift_ppm")?;
+    writeln!(w, "t_rel_s,t_rcv_sow,x,y,z,lat_deg,lon_deg,h_m,east_m,north_m,up_m,clock_bias_m,nsat,gdop,pdop,hdop,vdop,tdop,rms_residual_m,v_east,v_north,v_up,clock_drift_ppm,sample")?;
     let fs_t0 = r.fix_samples.first().copied().unwrap_or(0.0);
     for (f, ns) in r.fixes.iter().zip(&r.fix_samples) {
         let g = ecef_to_geodetic(f.pos);
@@ -204,7 +204,7 @@ pub fn write_all(dir: &Path, r: &RunResult, truth: Option<Geodetic>, extra: Vec<
         };
         writeln!(
             w,
-            "{:.4},{:.6},{:.3},{:.3},{:.3},{:.9},{:.9},{:.3},{:.3},{:.3},{:.3},{:.3},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.4},{:.4},{:.4},{:.5}",
+            "{:.4},{:.6},{:.3},{:.3},{:.3},{:.9},{:.9},{:.3},{:.3},{:.3},{:.3},{:.3},{},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3},{:.4},{:.4},{:.4},{:.5},{:.1}",
             (ns - fs_t0) / r.fs,
             f.t_rcv,
             f.pos[0],
@@ -227,7 +227,8 @@ pub fn write_all(dir: &Path, r: &RunResult, truth: Option<Geodetic>, extra: Vec<
             ve[0],
             ve[1],
             ve[2],
-            dr
+            dr,
+            ns
         )?;
     }
     // per-satellite residuals over time

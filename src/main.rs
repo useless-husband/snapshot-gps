@@ -1,4 +1,5 @@
-//! Command-line front end: `snapshot-gps run`, `snapshot-gps synth`, `snapshot-gps codes`.
+//! Command-line front end: the snapshot receiver (`fix`, `calibrate`, `sweep`,
+//! in snapcli.rs) and the full receiver (`run`, `synth`, `codes`).
 
 use snapgps::acq::{AcqConfig, Searcher};
 use snapgps::ca::{first_ten_chips_octal, G2_TAPS};
@@ -14,6 +15,8 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+
+mod snapcli;
 
 const USAGE: &str = "snapshot-gps - GPS L1 C/A software receiver
 
@@ -564,12 +567,15 @@ fn main() {
     let res = match argv.first().map(|s| s.as_str()) {
         Some("run") => Args::parse(&argv[1..]).and_then(|a| cmd_run(&a)),
         Some("synth") => Args::parse(&argv[1..]).and_then(|a| cmd_synth(&a)),
+        Some("fix") => Args::parse(&argv[1..]).and_then(|a| snapcli::cmd_fix(&a)),
+        Some("calibrate") => Args::parse(&argv[1..]).and_then(|a| snapcli::cmd_calibrate(&a)),
+        Some("sweep") => Args::parse(&argv[1..]).and_then(|a| snapcli::cmd_sweep(&a)),
         Some("codes") => {
             cmd_codes();
             Ok(())
         }
         _ => {
-            print!("{USAGE}");
+            print!("{USAGE}{}", snapcli::USAGE);
             return;
         }
     };
