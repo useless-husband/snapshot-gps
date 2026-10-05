@@ -13,6 +13,7 @@
 //! recording and compares the fixes with the full receiver's.
 
 pub mod acquire;
+pub mod blob;
 pub mod capture;
 pub mod corr;
 pub mod ctn;

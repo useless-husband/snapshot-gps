@@ -101,3 +101,44 @@ mutants:
 clean:
 	$(CARGO) clean
 	rm -rf out
+
+# ------------------------------------------------------------------ hardware
+# Verilator writes C++ that is compiled with direct compiler calls (no
+# Verilator makefiles: the checkout path may contain spaces or non-ASCII).
+VERILATOR ?= verilator
+CXX ?= c++
+VROOT = $(shell $(VERILATOR) --getenv VERILATOR_ROOT 2>/dev/null)
+VDEFS := -DVM_COVERAGE=0 -DVM_SC=0 -DVM_TIMING=0 -DVM_TRACE=0 -DVM_TRACE_FST=0 -DVM_TRACE_VCD=0 \
+         -DVM_TRACE_SAIF=0
+VFLAGS := --cc -O3 --x-assign fast --x-initial fast --noassert -Wno-fatal
+VCXX = $(CXX) -std=c++17 -O2 -w $(VDEFS) -Ibuild/$(1) -I$(VROOT)/include -I$(VROOT)/include/vltstd \
+  build/$(1)/*.cpp $(VROOT)/include/verilated.cpp $(VROOT)/include/verilated_threads.cpp
+ACCEL_RTL := hw/accel/ca_gen.sv hw/accel/snap_corr.sv
+
+.PHONY: hw-lint accel-test vectors
+
+build/vectors/jobs.txt: build
+	$(BIN) vectors --out build/vectors --seed 1
+
+build/accel_tb: $(ACCEL_RTL) hw/sim/accel_tb.cpp
+	rm -rf build/vm_accel
+	mkdir -p build/vm_accel
+	$(VERILATOR) $(VFLAGS) -Mdir build/vm_accel --top-module snap_corr $(ACCEL_RTL)
+	$(call VCXX,vm_accel) hw/sim/accel_tb.cpp -o $@ -lpthread
+
+# a second build with 128 lanes: 4000 is not a multiple of 128, so the
+# last pass is partial
+build/accel_tb_l128: $(ACCEL_RTL) hw/sim/accel_tb.cpp
+	rm -rf build/vm_accel_l128
+	mkdir -p build/vm_accel_l128
+	$(VERILATOR) $(VFLAGS) -GLANES=128 -Mdir build/vm_accel_l128 --top-module snap_corr $(ACCEL_RTL)
+	$(call VCXX,vm_accel_l128) hw/sim/accel_tb.cpp -o $@ -lpthread
+
+# the accelerator against the Rust model, bit for bit, through its bus port
+accel-test: build/accel_tb build/accel_tb_l128 build/vectors/jobs.txt
+	./build/accel_tb build/vectors
+	./build/accel_tb_l128 build/vectors
+
+hw-lint:
+	$(VERILATOR) --lint-only -Wall --top-module snap_corr $(ACCEL_RTL)
+	@echo "hw-lint: verilator -Wall clean"

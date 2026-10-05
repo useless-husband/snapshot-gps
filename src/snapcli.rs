@@ -38,6 +38,9 @@ snapshot commands:
   --bins N --bin-hz HZ  frequency bins per satellite             (default 3, 250)
   --mask DEG          elevation mask for the search              (default 5)
   --no-iono --no-tropo
+  snapshot-gps vectors  --out DIR [--seed N]
+                         accelerator test vectors (one-bit samples, jobs, expected powers)
+
   --threads N         sweep workers                              (default 4)
   --quick             sweep: every 4th start time only
 ";
@@ -393,5 +396,13 @@ pub fn cmd_sweep(a: &Args) -> Result<(), String> {
     std::fs::write(out.join("summary.json"), summary.to_string_pretty()).map_err(|e| e.to_string())?;
     std::fs::write(out.join("summary.md"), md).map_err(|e| e.to_string())?;
     println!("wrote {}/runs.csv, summary.json, summary.md", out.display());
+    Ok(())
+}
+
+pub fn cmd_vectors(a: &Args) -> Result<(), String> {
+    let dir = PathBuf::from(a.get("out").unwrap_or("build/vectors"));
+    let seed = a.f64("seed", 1.0)? as u64;
+    let n = snapgps::snapshot::blob::accel_vectors(&dir, seed).map_err(|e| e.to_string())?;
+    println!("wrote {n} accelerator jobs to {} (seed {seed})", dir.display());
     Ok(())
 }
