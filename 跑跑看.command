@@ -1,15 +1,19 @@
 #!/bin/bash
 # ============================================================
-#  跑跑看：用自己寫的 GPS 接收器，從「原始無線電訊號檔」算出位置
+#  跑跑看：只用 12 毫秒的衛星訊號算出位置（快照 GPS）
 #
 #  這個檔案在 Finder 裡雙擊就會打開「終端機」來執行。它會：
 #    1. 檢查需要的工具（cargo/rustc、python3、curl、make）有沒有裝。
 #    2. 第一次執行時下載公開的 GPS 原始訊號錄音（約 1.1 GB，
-#       西班牙 CTTC 研究中心樓頂錄的 100 秒），並核對 SHA-256，
-#       確定檔案沒有壞掉。之後就不用再下載。
-#    3. 編譯接收器（Rust），把 100 秒的訊號跑一遍：
-#       找衛星 → 追蹤 → 解出導航電文 → 算出位置。
-#    4. 印出算出來的經緯度、跟參考點差幾公尺，然後打開結果網頁。
+#       西班牙 CTTC 研究中心樓頂錄的 100 秒）和當天的衛星軌道檔，
+#       並核對 SHA-256，確定檔案沒有壞掉。之後就不用再下載。
+#    3. 先用「完整接收機」把 100 秒全部聽完，得到參考答案。
+#    4. 從錄音切一個 12 毫秒的「快照」，只留正負號（1 位元），
+#       算出位置，看跟參考答案差幾公尺。
+#    5. 跑完整個實驗：197 個快照 × 31 種設定（約半分鐘）。
+#    6. 如果有裝 Verilator 和支援 RISC-V 的 LLVM，再把快照放進
+#       「模擬的晶片」（我的 RISC-V 處理器 + 加速器）裡算一次。
+#    7. 產生結果網頁並打開。
 #
 #  只會「接收、讀檔」，不會發射任何無線電訊號。
 # ============================================================
@@ -43,38 +47,59 @@ echo ""
 echo "== 準備資料（第一次要下載約 1.1 GB，請耐心等）=="
 make data || fail "下載失敗（需要網路）。上面的訊息會說明原因。"
 
-# 3. 編譯並執行接收器
+# 3. 完整接收機：聽完 100 秒，當作參考答案
 echo ""
-echo "== 編譯接收器並處理 100 秒的真實訊號 =="
-make real || fail "接收器執行失敗，上面的訊息會說明原因。"
+echo "== 先用完整接收機聽完 100 秒（參考答案）=="
+make real || fail "完整接收機執行失敗，上面的訊息會說明原因。"
 
-# 4. 合成訊號（已知正確答案）也跑一次，然後做結果網頁
+# 4. 一個快照
 echo ""
-echo "== 再用「已知答案」的合成訊號驗證一次 =="
-make synth || fail "合成訊號測試失敗。"
+echo "== 只用 12 毫秒、1 位元的快照定位（先驗位置故意給巴塞隆納市中心，離天線約 20 公里）=="
+make snap || fail "快照定位失敗。"
+
+# 5. 整個實驗
 echo ""
-echo "== 產生結果網頁（第一次會建立 Python 虛擬環境，安裝 numpy 和 matplotlib）=="
-make page || fail "產生網頁失敗（第一次需要網路安裝套件）。"
+echo "== 跑完整個實驗：197 個快照 × 31 種設定 =="
+make sweep || fail "實驗失敗。"
+
+# 6. 晶片模擬（需要 Verilator 和 LLVM；沒有就跳過）
+HAVE_HW=1
+command -v verilator >/dev/null 2>&1 || HAVE_HW=0
+[ -x /opt/homebrew/opt/llvm/bin/clang ] || command -v clang-23 >/dev/null 2>&1 || HAVE_HW=0
+if [ "$HAVE_HW" = 1 ]; then
+  echo ""
+  echo "== 把 5 個真實快照放進模擬晶片（每個約 15 秒，總共約 1.5 分鐘）=="
+  make soc-real fw-bench || fail "晶片模擬失敗。"
+  if command -v yosys >/dev/null 2>&1; then
+    echo ""
+    echo "== 算出晶片要用掉多少 FPGA 資源（Yosys，約 30 秒）=="
+    make synth > /dev/null || fail "合成失敗。"
+  fi
+else
+  echo ""
+  echo "（沒有找到 Verilator 或支援 RISC-V 的 LLVM，跳過晶片模擬。）"
+fi
+
+echo ""
+echo "== 產生結果網頁 =="
+make page || fail "產生網頁失敗。"
 
 echo ""
 echo "================ 重點結果 ================"
 python3 - <<'PY'
-import json
-for name, path in (("真實訊號（CTTC 樓頂）", "out/real/summary.json"), ("合成訊號（答案已知）", "out/synth/summary.json")):
-    try:
-        s = json.load(open(path))
-    except OSError:
-        continue
-    p = s.get("position", {})
-    e = s.get("error_vs_truth", {})
-    print(f"{name}：")
-    print(f"  算出的位置  北緯 {p.get('mean_lat_deg', 0):.6f} 度，東經 {p.get('mean_lon_deg', 0):.6f} 度，高度 {p.get('mean_h_m', 0):.1f} 公尺")
-    print(f"  用了幾顆衛星的電文：{sum(1 for c in s['channels'] if c.get('ephemeris_from_signal'))} 顆，位置點數 {int(s['fixes'])}")
-    if e:
-        print(f"  跟參考點的水平距離：{e.get('error_of_mean_position_h_m', 0):.1f} 公尺")
-    print(f"  處理速度：真實時間的 {s.get('realtime_factor', 0):.0f} 倍")
+import json, glob
+s = json.load(open("out/snap/summary.json"))
+c = {x["name"]: x for x in s["cases"]}
+for name, label in (("len12_1bit", "12 毫秒、1 位元"), ("len1_1bit", "1 毫秒、1 位元"), ("len12_i16", "12 毫秒、16 位元")):
+    x = c[name]
+    print(f"{label}：{x['runs']:.0f} 個快照中 {x['success']:.0f} 個誤差在 200 公尺內，"
+          f"誤差中位數 {x['median_h_m']:.1f} 公尺，95% 在 {x['p95_h_m']:.1f} 公尺內")
+for f in sorted(glob.glob("out/soc/real_*.json")):
+    d = json.load(open(f))
+    print(f"晶片（{f.split('_')[-1][:-5]} 秒處的快照）：加速器 {d['jobs_bit_exact']:.0f}/{d['jobs']:.0f} 個工作和軟體逐位元相同，"
+          f"誤差 {d['err_h_m']:.1f} 公尺，{d['cycles']['total']/1e6:.1f} 百萬個時脈週期")
 PY
-echo "（真實訊號的參考點本身是別的軟體算的，也有約 10-15 公尺的不確定，說明在 docs/report.md）"
+echo "（參考答案本身也有幾公尺的不確定，說明在 docs/report.md）"
 echo ""
 echo "完成！現在幫你打開結果網頁 docs/results.html"
 open docs/results.html

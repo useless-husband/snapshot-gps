@@ -1,6 +1,6 @@
 [package]
 name = "snapshot-gps"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 description = "Snapshot GPS: a position fix from 12 ms of raw GPS signal, in software and on a RISC-V SoC with a correlator accelerator"

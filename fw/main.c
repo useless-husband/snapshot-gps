@@ -114,8 +114,13 @@ static void acquire_prn(const struct blob *bl, int spm, int prn, double centre, 
         ACC_FREQ = w;
         ACC_NCHUNKS = bl->n_ms;
         ACC_CTRL = 1;
-        while (!(ACC_CTRL & ACC_DONE))
+        uint32_t st;
+        while (!((st = ACC_CTRL) & ACC_DONE))
             ;
+        if (st & ACC_ERROR) {
+            put_str("error: the accelerator rejected the job\n");
+            exit(4);
+        }
         uint32_t cyc = ACC_CYCLES;
         accel_cycles += cyc;
         /* peak (first maximum), sum and an FNV-1a hash of all powers */

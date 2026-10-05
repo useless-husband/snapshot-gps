@@ -14,6 +14,7 @@ The source file is always restored, even on Ctrl-C.
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -119,20 +120,40 @@ MUTANTS = [
     ("fw/gnss.c", "vec3 r = {{ca * s.v[0] + sa * s.v[1], -sa * s.v[0] + ca * s.v[1], s.v[2]}};",
      "vec3 r = {{ca * s.v[0] + sa * s.v[1], sa * s.v[0] + ca * s.v[1], s.v[2]}};",
      "firmware: Earth-rotation matrix not orthogonal", "soc"),
-    ("fw/gnss.c", "    return x - f_round(x / MS) * MS;", "    return x - f_floor(x / MS) * MS;",
-     "firmware: whole-millisecond wrap rounds down instead of to nearest", "soc"),
+    ("fw/gnss.c", "nw[i] = (int64_t)f_round((geo[i].t_sv + off - obs[i].phi) / MS);",
+     "nw[i] = (int64_t)f_floor((geo[i].t_sv + off - obs[i].phi) / MS);",
+     "firmware: whole milliseconds rounded down instead of to nearest", "soc"),
     ("fw/main.c", "    double d = (ap - am) / (2.0 * den);", "    double d = (am - ap) / (2.0 * den);",
      "firmware: peak interpolation moves the wrong way", "soc"),
-    ("fw/main.c", "return (uint32_t)(int64_t)f_round(f / fs * 4294967296.0);", "return (uint32_t)(int64_t)f_round(f / fs * 4294967295.0);",
-     "firmware: NCO word scaled by 2^32 - 1", "soc"),
+    ("fw/main.c", "return (uint32_t)(int64_t)f_round(f / fs * 4294967296.0);",
+     "return (uint32_t)(int64_t)f_round(f / fs * 4294967296.0 + 1.0);",
+     "firmware: carrier NCO word one LSB high", "soc"),
     ("fw/main.c", "o.phi = f_rem_euclid(epoch - dets[i].code_phase, (double)spm) / bl->fs;",
      "o.phi = f_rem_euclid(dets[i].code_phase - epoch, (double)spm) / bl->fs;",
      "firmware: code phase turned into satellite time with the wrong sign", "soc"),
     ("fw/fmath.c", "    p = p * -z + 1.0 / 5040.0;", "    p = p * -z + 1.0 / 5041.0;",
      "firmware maths: wrong r^7 coefficient of sin", "soc"),
-    ("src/snapshot/blob.rs", "        e.toe,\n        e.toc,", "        e.toc,\n        e.toe,",
-     "data blob: ephemeris fields toe and toc swapped", "soc"),
+    ("src/snapshot/blob.rs", "        e.crc,\n        e.crs,", "        e.crs,\n        e.crc,",
+     "data blob: ephemeris fields C_rc and C_rs swapped", "soc"),
 ]
+
+
+def clean(mutated_file):
+    """Delete what make would build from the mutated file. GNU make 3.81
+    compares whole-second timestamps, so a binary built from a mutant in the
+    same second as the source is restored would otherwise be reused."""
+    gone = []
+    if mutated_file.startswith("hw/"):
+        gone = ["build/accel_tb", "build/accel_tb_l128", "build/soc_sim", "build/vm_accel", "build/vm_accel_l128",
+                "build/vm_soc"]
+    elif mutated_file.startswith("fw/"):
+        gone = ["build/fw", "build/fmath_test"]
+    for g in gone:
+        p = os.path.join(ROOT, g)
+        if os.path.isdir(p):
+            shutil.rmtree(p)
+        elif os.path.exists(p):
+            os.remove(p)
 
 
 def run(cmd, env=None, timeout=1800):
@@ -152,10 +173,16 @@ def run_tests(kind):
     if kind == "soc":
         code, out, secs = run(["make", "fw-test", "soc-test"])
         failed = []
-        if "fw-test" in out and re.search(r"^FAIL$", out, re.M):
+        if re.search(r"^FAIL$", out, re.M):
             failed.append("fw-test")
-        failed += [m for m in ("jobs differ", "detections agree", "fix differs", "fix status", "no cycles line")
-                   if m in out]
+        for line in re.findall(r"^problem: (.*)$", out, re.M):
+            for key, label in (("accelerator jobs differ", "jobs differ"), ("detections agree", "detections differ"),
+                               ("fix differs", "fix differs"), ("fix status", "fix status"),
+                               ("no cycles line", "no output"), ("one side only", "fix missing")):
+                if key in line and label not in failed:
+                    failed.append(label)
+        if re.search(r"exit code [1-9]", out):
+            failed.append("firmware stopped with an error")
         if code != 0 and not failed:
             failed = ["soc-test"]
         return code != 0, failed, secs
@@ -176,6 +203,17 @@ def main():
     ap.add_argument("--kind", choices=["rust", "rtl", "soc"])
     a = ap.parse_args()
     rows = []
+    # the unmutated code must pass every check that will be used, or a
+    # "killed" result would mean nothing (a missing tool, a stale build)
+    kinds = sorted({(m[4] if len(m) > 4 else "rust") for i, m in enumerate(MUTANTS, 1)
+                    if not (a.only and i != a.only) and not (a.kind and (m[4] if len(m) > 4 else "rust") != a.kind)})
+    for kind in kinds:
+        failed_base, tests, secs = run_tests(kind)
+        if failed_base:
+            print(f"baseline {kind} checks fail without any mutant ({', '.join(tests[:3])}); fix that first",
+                  file=sys.stderr)
+            sys.exit(2)
+        print(f"baseline {kind} checks pass ({secs:.0f} s)", flush=True)
     for i, m in enumerate(MUTANTS, 1):
         f, old, new, what = m[:4]
         kind = m[4] if len(m) > 4 else "rust"
@@ -188,9 +226,11 @@ def main():
             sys.exit(2)
         try:
             open(path, "w", encoding="utf-8").write(src.replace(old, new))
+            clean(f)
             killed, tests, secs = run_tests(kind)
         finally:
             open(path, "w", encoding="utf-8").write(src)
+            clean(f)
         status = "killed" if killed else "SURVIVED"
         print(f"#{i:2} {status:8} {secs:5.0f} s  {f}: {what}  <- {', '.join(tests[:3])}", flush=True)
         rows.append((i, f, what, status, tests, kind))

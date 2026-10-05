@@ -12,9 +12,15 @@ permissions:
 env:
   CARGO_TERM_COLOR: never
 
+# Ubuntu's own verilator (5.020 on 24.04) and yosys (0.33). The firmware is
+# built with LLVM 23 from apt.llvm.org, the version the documented cycle
+# counts were measured with (other releases generate different RISC-V code).
+# compiler-rt's soft-float sources and the CTTC recording are fetched by the
+# Makefile at pinned commits / checksums.
+
 jobs:
-  test:
-    name: build, lint, unit + synthetic end-to-end tests
+  software:
+    name: Rust build, lint and tests; firmware maths on the host
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,19 +34,69 @@ jobs:
       - name: clippy (warnings are errors)
         run: cargo clippy --release --all-targets -- -D warnings
       - name: python scripts compile
-        run: python3 -m py_compile tools/plots.py tools/mutants.py
-      - name: tests (real-recording test reports SKIPPED without the data)
+        run: python3 -m py_compile tools/*.py
+      - name: tests (the real-recording tests report SKIPPED without the data)
         run: cargo test --release -j 4 -- --nocapture 2>&1 | tee test.log; test ${PIPESTATUS[0]} -eq 0
         shell: bash
-      - name: synthetic recording -> position (make synth)
-        run: make synth JOBS=4
+      - name: firmware maths against the C library (make fw-test)
+        run: make fw-test
       - uses: actions/upload-artifact@v4
         with:
-          name: synthetic-run
+          name: test-log
+          path: test.log
+
+  hardware:
+    name: accelerator RTL vs model, SoC simulation with the firmware
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.1
+      - name: Install Verilator and the RISC-V cross compiler (LLVM 23)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends verilator
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-23 main" | sudo tee /etc/apt/sources.list.d/llvm-23.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-23 lld-23
+          echo "CLANG=clang-23" >> "$GITHUB_ENV"
+          echo "LLD=ld.lld-23" >> "$GITHUB_ENV"
+          verilator --version
+          clang-23 --version | head -1
+      - name: copied CPU files are unmodified (SHA-256 list in hw/rv32/SOURCE.md)
+        run: make check-rv32
+      - name: Verilator lint (-Wall)
+        run: make hw-lint
+      - name: accelerator bit-exact against the Rust model, 200 and 128 lanes
+        run: make accel-test
+      - name: synthetic snapshot through the whole SoC, checked against the host
+        run: make soc-test
+      - name: soft-float cycle costs
+        run: make fw-bench
+      - uses: actions/upload-artifact@v4
+        with:
+          name: soc-run
           path: |
-            out/synth/summary.json
-            out/synth/fixes.csv
-            test.log
+            build/soc/synth/log.txt
+            build/soc/synth/check.json
+
+  synth:
+    name: Yosys synthesis for the XC7S50 (fails if the SoC does not fit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Yosys
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends yosys
+          yosys -V
+      - run: make synth
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synth-report
+          path: hw/synth/report.md
 
   real-data:
     name: real recording (GNSS-SDR CTTC sample, downloaded and checksummed)
@@ -66,17 +122,18 @@ jobs:
             echo "::warning::real-data run SKIPPED: the sample archive could not be downloaded or failed its checksum"
             echo "ok=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: real-recording test
+      - name: real-recording tests (full receiver and snapshots)
         if: steps.fetch.outputs.ok == 'true'
-        run: cargo test --release --test real_data -- --nocapture
-      - name: full run (make real)
+        run: cargo test --release --test real_data --test real_snapshot -- --nocapture
+      - name: full receiver (make real), then the snapshot experiment (make sweep)
         if: steps.fetch.outputs.ok == 'true'
-        run: make real JOBS=4
+        run: make real sweep JOBS=4
       - uses: actions/upload-artifact@v4
         if: steps.fetch.outputs.ok == 'true'
         with:
           name: real-run
           path: |
             out/real/summary.json
-            out/real/fixes.csv
-            out/real-iono/summary.json
+            out/snap/summary.json
+            out/snap/summary.md
+            out/snap/runs.csv

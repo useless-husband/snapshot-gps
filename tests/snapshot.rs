@@ -254,5 +254,6 @@ fn noise_only_false_alarms_match_the_cfar_design() {
             alarms += d.detected as usize;
         }
     }
+    eprintln!("noise only: {alarms} false alarms in 512 searches (0.5 expected)");
     assert!(alarms <= 3, "seed {seed}: {alarms} false alarms in 512 searches");
 }

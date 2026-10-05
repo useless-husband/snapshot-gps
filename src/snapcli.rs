@@ -388,6 +388,7 @@ pub fn cmd_sweep(a: &Args) -> Result<(), String> {
             ]),
         ),
         ("gnss_sdr_vs_full_h_m", J::n((e[0] * e[0] + e[1] * e[1]).sqrt())),
+        ("gnss_sdr_en_m", J::Arr(vec![J::n(e[0]), J::n(e[1])])),
         ("snapshots_per_case", J::n(starts.len() as f64)),
         ("start_step_s", J::n(step)),
         ("bins", J::n(acq.bins as f64)),

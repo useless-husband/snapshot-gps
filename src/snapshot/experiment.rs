@@ -129,6 +129,9 @@ pub struct Row {
     pub detected: usize,
     pub used: usize,
     pub ok: bool,
+    /// East and north of the fix relative to the full receiver, m.
+    pub east: f64,
+    pub north: f64,
     pub err_h: f64,
     pub err_3d: f64,
     pub err_h_sdr: f64,
@@ -202,6 +205,8 @@ fn one(s: &Setup, case: &Case, corr: &dyn Correlate, i: usize) -> Option<Row> {
         detected,
         used: 0,
         ok: false,
+        east: f64::NAN,
+        north: f64::NAN,
         err_h: f64::NAN,
         err_3d: f64::NAN,
         err_h_sdr: f64::NAN,
@@ -216,6 +221,8 @@ fn one(s: &Setup, case: &Case, corr: &dyn Correlate, i: usize) -> Option<Row> {
         let e2 = ecef_to_enu(f.pos, s.reference.gnss_sdr);
         row.used = f.prns.len();
         row.ok = f.ok;
+        row.east = e[0];
+        row.north = e[1];
         row.err_h = (e[0] * e[0] + e[1] * e[1]).sqrt();
         row.err_3d = norm(sub(f.pos, s.reference.full));
         row.err_h_sdr = (e2[0] * e2[0] + e2[1] * e2[1]).sqrt();
@@ -287,17 +294,19 @@ pub fn stats(rows: &[Row], good_m: f64) -> Stats {
 }
 
 pub const CSV_HEADER: &str =
-    "case,start_s,candidates,detected,used,ok,err_h_m,err_3d_m,err_h_gnss_sdr_m,time_err_ms,hdop,rms_m,dropped,prns";
+    "case,start_s,candidates,detected,used,ok,east_m,north_m,err_h_m,err_3d_m,err_h_gnss_sdr_m,time_err_ms,hdop,rms_m,dropped,prns";
 
 pub fn csv_row(r: &Row) -> String {
     format!(
-        "{},{:.2},{},{},{},{},{:.2},{:.2},{:.2},{:.4},{:.2},{:.2},{},{}",
+        "{},{:.2},{},{},{},{},{:.2},{:.2},{:.2},{:.2},{:.2},{:.4},{:.2},{:.2},{},{}",
         r.case,
         r.start_s,
         r.candidates,
         r.detected,
         r.used,
         r.ok as u8,
+        r.east,
+        r.north,
         r.err_h,
         r.err_3d,
         r.err_h_sdr,
