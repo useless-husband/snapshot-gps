@@ -1,26 +1,26 @@
-//! Command-line front end: `softgps run`, `softgps synth`, `softgps codes`.
+//! Command-line front end: `snapshot-gps run`, `snapshot-gps synth`, `snapshot-gps codes`.
 
-use softgps::acq::{AcqConfig, Searcher};
-use softgps::ca::{first_ten_chips_octal, G2_TAPS};
-use softgps::coords::{ecef_to_geodetic, geodetic_to_ecef, Geodetic};
-use softgps::ephem::gps_to_calendar;
-use softgps::io::{FrontEnd, SampleFormat, Signal};
-use softgps::output::{summarise, write_all, J};
-use softgps::receiver::{run, ReceiverConfig};
-use softgps::rinex::{parse_rinex_iono, parse_rinex_nav, parse_sp3};
-use softgps::synth::{visible_constellation, SynthConfig, SynthSat};
-use softgps::verify::{compare_ephemeris, compare_with_sp3, ephemeris_json, find_reference};
+use snapgps::acq::{AcqConfig, Searcher};
+use snapgps::ca::{first_ten_chips_octal, G2_TAPS};
+use snapgps::coords::{ecef_to_geodetic, geodetic_to_ecef, Geodetic};
+use snapgps::ephem::gps_to_calendar;
+use snapgps::io::{FrontEnd, SampleFormat, Signal};
+use snapgps::output::{summarise, write_all, J};
+use snapgps::receiver::{run, ReceiverConfig};
+use snapgps::rinex::{parse_rinex_iono, parse_rinex_nav, parse_sp3};
+use snapgps::synth::{visible_constellation, SynthConfig, SynthSat};
+use snapgps::verify::{compare_ephemeris, compare_with_sp3, ephemeris_json, find_reference};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-const USAGE: &str = "softgps - GPS L1 C/A software receiver
+const USAGE: &str = "snapshot-gps - GPS L1 C/A software receiver
 
 USAGE:
-  softgps run   --input FILE [options]      process a raw IQ recording
-  softgps synth --out FILE [options]        write a synthetic test recording
-  softgps codes                             print the C/A code table
+  snapshot-gps run   --input FILE [options]      process a raw IQ recording
+  snapshot-gps synth --out FILE [options]        write a synthetic test recording
+  snapshot-gps codes                             print the C/A code table
 
 run options:
   --format F         i8iq | i16iq | u8iq | i8real | i16real   (default i16iq)
@@ -182,7 +182,7 @@ fn cmd_run(a: &Args) -> Result<(), String> {
     if let Some(f) = a.get("assist-nav") {
         let text = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
         cfg.assist_ephemeris = parse_rinex_nav(&text);
-        cfg.assist_iono = parse_rinex_iono(&text).map(|(alpha, beta)| softgps::navmsg::IonoParams { alpha, beta });
+        cfg.assist_iono = parse_rinex_iono(&text).map(|(alpha, beta)| snapgps::navmsg::IonoParams { alpha, beta });
     }
     let truth = parse_truth(a)?;
     let out = PathBuf::from(a.get("out").unwrap_or("out"));
@@ -240,7 +240,7 @@ fn cmd_run(a: &Args) -> Result<(), String> {
             if cn0.is_empty() {
                 "-".to_string()
             } else {
-                format!("{:.1}", softgps::util::mean_std(&cn0).0)
+                format!("{:.1}", snapgps::util::mean_std(&cn0).0)
             },
             ids.join(" "),
             c.parity_failures,
@@ -310,7 +310,7 @@ fn cmd_run(a: &Args) -> Result<(), String> {
                 Some(re) => {
                     let (lsb, field) = compare_ephemeris(e, re);
                     let t = e.toe;
-                    let d = softgps::coords::norm(softgps::coords::sub(e.position(t).pos, re.position(t).pos));
+                    let d = snapgps::coords::norm(snapgps::coords::sub(e.position(t).pos, re.position(t).pos));
                     println!(
                         "  PRN {:2} IODE {:3}: largest difference {:.2} LSB ({field}), position difference {:.1e} m",
                         e.prn, e.iode, lsb, d
@@ -413,18 +413,18 @@ fn cmd_run(a: &Args) -> Result<(), String> {
         let vs: Vec<f64> = r
             .fixes
             .iter()
-            .filter_map(|f| f.velocity.map(|v| softgps::coords::norm(v.vel)))
+            .filter_map(|f| f.velocity.map(|v| snapgps::coords::norm(v.vel)))
             .collect();
         let ds: Vec<f64> = r
             .fixes
             .iter()
-            .filter_map(|f| f.velocity.map(|v| v.drift / softgps::consts::C * 1e6))
+            .filter_map(|f| f.velocity.map(|v| v.drift / snapgps::consts::C * 1e6))
             .collect();
         if !vs.is_empty() {
             println!(
                 "  velocity from Doppler: mean speed {:.3} m/s (static antenna -> ~0); receiver clock drift {:+.3} ppm",
-                softgps::util::mean_std(&vs).0,
-                softgps::util::mean_std(&ds).0
+                snapgps::util::mean_std(&vs).0,
+                snapgps::util::mean_std(&ds).0
             );
         }
     } else {
@@ -484,7 +484,7 @@ fn cmd_synth(a: &Args) -> Result<(), String> {
         iono: if a.flag("no-iono") {
             None
         } else {
-            Some(softgps::synth::default_iono())
+            Some(snapgps::synth::default_iono())
         },
         tropo: !a.flag("no-tropo"),
         sats,

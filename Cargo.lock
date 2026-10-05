@@ -74,7 +74,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "soft-gps"
+name = "snapshot-gps"
 version = "0.1.0"
 dependencies = [
  "memmap2",

@@ -2,13 +2,13 @@
 //! It is 1.6 GB and is never committed: `make data` downloads it and checks
 //! its SHA-256. Without it the test prints why it is skipped and passes.
 //!
-//! Point SOFTGPS_CTTC at the .dat file to use another location.
+//! Point SNAPGPS_CTTC at the .dat file to use another location.
 
-use softgps::coords::{ecef_to_enu, geodetic_to_ecef, Geodetic};
-use softgps::io::{FrontEnd, SampleFormat, Signal};
-use softgps::receiver::{run, ReceiverConfig};
-use softgps::rinex::parse_rinex_nav;
-use softgps::verify::{compare_ephemeris, find_reference};
+use snapgps::coords::{ecef_to_enu, geodetic_to_ecef, Geodetic};
+use snapgps::io::{FrontEnd, SampleFormat, Signal};
+use snapgps::receiver::{run, ReceiverConfig};
+use snapgps::rinex::parse_rinex_nav;
+use snapgps::verify::{compare_ephemeris, find_reference};
 use std::path::PathBuf;
 
 const DEFAULT: &str = "data/2013_04_04_GNSS_SIGNAL_at_CTTC_SPAIN/2013_04_04_GNSS_SIGNAL_at_CTTC_SPAIN.dat";
@@ -19,7 +19,7 @@ const REF_LON: f64 = 1.987_538_2;
 
 #[test]
 fn cttc_recording_position() {
-    let path = std::env::var("SOFTGPS_CTTC")
+    let path = std::env::var("SNAPGPS_CTTC")
         .map(PathBuf::from)
         .unwrap_or_else(|_| PathBuf::from(DEFAULT));
     if !path.exists() {
@@ -65,7 +65,7 @@ fn cttc_recording_position() {
     let speed = r
         .fixes
         .iter()
-        .filter_map(|f| f.velocity.map(|v| softgps::coords::norm(v.vel)))
+        .filter_map(|f| f.velocity.map(|v| snapgps::coords::norm(v.vel)))
         .sum::<f64>()
         / n;
     assert!(speed < 0.3, "static antenna moving at {speed:.2} m/s");

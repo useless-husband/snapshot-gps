@@ -1,4 +1,4 @@
-# soft-gps -- run every target from the repository root.
+# snapshot-gps -- run every target from the repository root.
 #
 # All paths are relative on purpose: the checkout may live in a directory
 # whose name contains spaces or non-ASCII characters.
@@ -8,7 +8,7 @@ PY ?= python3
 JOBS ?= 4
 VENV := .venv
 VPY := $(VENV)/bin/python
-BIN := target/release/softgps
+BIN := target/release/snapshot-gps
 
 REC := data/2013_04_04_GNSS_SIGNAL_at_CTTC_SPAIN/2013_04_04_GNSS_SIGNAL_at_CTTC_SPAIN.dat
 # Reference: mean of the GNSS-SDR track shipped in the archive (horizontal only)

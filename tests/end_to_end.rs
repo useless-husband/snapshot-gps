@@ -4,15 +4,15 @@
 
 mod common;
 use common::*;
-use softgps::coords::{ecef_to_enu, geodetic_to_ecef, norm};
-use softgps::io::{FrontEnd, SampleFormat, Signal};
-use softgps::receiver::{run, ReceiverConfig};
+use snapgps::coords::{ecef_to_enu, geodetic_to_ecef, norm};
+use snapgps::io::{FrontEnd, SampleFormat, Signal};
+use snapgps::receiver::{run, ReceiverConfig};
 
 fn check(fe: FrontEnd, seed: u64, label: &str) {
     let seconds = 27.0;
     let cfg = config(fe, seconds, 8, 45.0, seed);
     // write to a real file so the memory-mapped reader is exercised too
-    let dir = std::env::temp_dir().join(format!("softgps-e2e-{}-{seed}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("snapgps-e2e-{}-{seed}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("rec.bin");
     {

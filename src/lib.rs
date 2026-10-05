@@ -1,8 +1,13 @@
-//! soft-gps: a GPS L1 C/A software receiver written from scratch.
+//! snapshot-gps: a GPS position fix from a few milliseconds of raw signal.
 //!
-//! Raw IQ samples go in; satellites are acquired, tracked and their
-//! navigation messages decoded; pseudoranges and broadcast ephemerides give
-//! the receiver position. See `docs/DESIGN.md` for the architecture.
+//! Two receivers share this crate. The headline is the snapshot receiver in
+//! [`snap`]: it takes 1-12 ms of samples, a coarse time and a coarse prior
+//! position, acquires code phases with the help of broadcast ephemerides
+//! downloaded separately, and solves coarse-time navigation. The second is a
+//! conventional tracking receiver (acquisition, tracking loops, navigation
+//! message decoding, PVT) that needs about 30 s of signal; it is kept as the
+//! reference that the snapshot fixes are measured against. See
+//! `docs/DESIGN.md`.
 
 // Signal-processing and navigation maths read more clearly with explicit
 // indices than with iterator chains.

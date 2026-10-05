@@ -1,17 +1,17 @@
 [package]
-name = "soft-gps"
+name = "snapshot-gps"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "A GPS L1 C/A software receiver written from scratch: raw IQ samples in, position out"
+description = "Snapshot GPS: a position fix from 12 ms of raw GPS signal, in software and on a RISC-V SoC with a correlator accelerator"
 publish = false
 
 [lib]
-name = "softgps"
+name = "snapgps"
 path = "src/lib.rs"
 
 [[bin]]
-name = "softgps"
+name = "snapshot-gps"
 path = "src/main.rs"
 
 [dependencies]

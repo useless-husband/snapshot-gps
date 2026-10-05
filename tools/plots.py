@@ -5,7 +5,7 @@
       --synth out/synth --figures docs/figures --html docs/results.html
 
 Everything the page shows is read from summary.json / *.csv written by
-`softgps run`; nothing is typed in by hand. The page is one self-contained
+`snapshot-gps run`; nothing is typed in by hand. The page is one self-contained
 HTML file (figures embedded as PNG data, no external resources, no file
 reading in the browser).
 """
@@ -282,8 +282,8 @@ def page(real, real_iono, synth, figs, mut, out):
     w = parts.append
     w("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
       "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
-      "<title>soft-gps results</title>\n<style>" + CSS + "</style>\n</head>\n<body>\n<main>\n")
-    w("<h1>soft-gps results</h1>\n<p class=\"sub\">A GPS L1 C/A software receiver written from scratch, run on a public "
+      "<title>snapshot-gps results</title>\n<style>" + CSS + "</style>\n</head>\n<body>\n<main>\n")
+    w("<h1>snapshot-gps results</h1>\n<p class=\"sub\">A GPS L1 C/A software receiver written from scratch, run on a public "
       "raw-signal recording and on a synthetic recording with known truth. Every number on this page is read from the "
       "receiver's own output files by <code>tools/plots.py</code> (<code>make demo</code>).</p>\n")
     if real:

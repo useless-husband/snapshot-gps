@@ -11,9 +11,9 @@
 //! known accuracy of broadcast orbits plus the antenna offset (a few metres).
 //! An error in any term of IS-GPS-200 Table 20-IV shows up as kilometres.
 
-use softgps::consts::{wrap_week, C};
-use softgps::coords::{norm, sub};
-use softgps::rinex::{parse_rinex_nav, parse_sp3, sp3_interpolate};
+use snapgps::consts::{wrap_week, C};
+use snapgps::coords::{norm, sub};
+use snapgps::rinex::{parse_rinex_nav, parse_sp3, sp3_interpolate};
 
 const NAV: &str = include_str!("data/brdc0940_excerpt.13n");
 const SP3: &str = include_str!("data/igs17344_excerpt.sp3");
@@ -81,7 +81,7 @@ fn sp3_interpolation_reproduces_tabulated_points() {
 /// against data this code did not produce.
 #[test]
 fn real_words_decode_to_igs_broadcast_record() {
-    use softgps::navmsg::{check_word, decode_ephemeris, parse_subframe};
+    use snapgps::navmsg::{check_word, decode_ephemeris, parse_subframe};
     let text = include_str!("data/cttc_prn01_words.txt");
     let mut sfs = Vec::new();
     for line in text.lines().filter(|l| l.starts_with("subframe")) {
@@ -115,8 +115,8 @@ fn real_words_decode_to_igs_broadcast_record() {
     assert_eq!(dec.week, 1734);
     assert_eq!(dec.iode, 11);
     let refs = parse_rinex_nav(NAV);
-    let r = softgps::verify::find_reference(&dec, &refs).expect("IGS record with IODE 11");
-    let (lsb, field) = softgps::verify::compare_ephemeris(&dec, r);
+    let r = snapgps::verify::find_reference(&dec, &refs).expect("IGS record with IODE 11");
+    let (lsb, field) = snapgps::verify::compare_ephemeris(&dec, r);
     // RINEX prints 12 significant digits, far finer than one LSB
     assert!(lsb < 0.01, "largest difference {lsb} LSB in {field}");
     assert_eq!(dec.iodc, r.iodc);

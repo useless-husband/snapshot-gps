@@ -3,10 +3,10 @@
 
 mod common;
 use common::*;
-use softgps::consts::{C, CHIP_RATE};
-use softgps::io::Signal;
-use softgps::synth::{SatTruth, SynthConfig};
-use softgps::track::{track, Epoch, TrackConfig, TrackStart};
+use snapgps::consts::{C, CHIP_RATE};
+use snapgps::io::Signal;
+use snapgps::synth::{SatTruth, SynthConfig};
+use snapgps::track::{track, Epoch, TrackConfig, TrackStart};
 
 const FS: f64 = 2.048e6;
 

@@ -2,8 +2,8 @@
 
 mod common;
 use common::*;
-use softgps::acq::{acquire, AcqConfig};
-use softgps::consts::CHIP_RATE;
+use snapgps::acq::{acquire, AcqConfig};
+use snapgps::consts::CHIP_RATE;
 
 /// Detection, Doppler within one bin and code phase within half a chip,
 /// for every satellite, across C/N0 levels. The weakest level needs more

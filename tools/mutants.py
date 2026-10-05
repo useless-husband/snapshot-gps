@@ -60,7 +60,7 @@ def run_tests():
     t = time.time()
     # The real-recording test is skipped so that the result reflects the
     # suite that CI runs (CI does not download the 1.1 GB archive).
-    env = dict(os.environ, SOFTGPS_CTTC="/nonexistent")
+    env = dict(os.environ, SNAPGPS_CTTC="/nonexistent")
     p = subprocess.run(["cargo", "test", "--release", "-j", "4"], cwd=ROOT, env=env,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=1200)
     out = p.stdout

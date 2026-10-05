@@ -2,9 +2,9 @@
 //! seeded; the seed is part of the assertion message.
 #![allow(dead_code)]
 
-use softgps::coords::Geodetic;
-use softgps::io::{FrontEnd, SampleFormat, Signal};
-use softgps::synth::{default_iono, visible_constellation, SatTruth, SynthConfig, SynthSat};
+use snapgps::coords::Geodetic;
+use snapgps::io::{FrontEnd, SampleFormat, Signal};
+use snapgps::synth::{default_iono, visible_constellation, SatTruth, SynthConfig, SynthSat};
 
 pub const RX_LAT: f64 = 25.0174;
 pub const RX_LON: f64 = 121.5398;
