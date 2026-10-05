@@ -63,6 +63,16 @@ fn latlon(s: &str) -> Result<Geodetic, String> {
     }
 }
 
+/// --ms, limited to what the accelerator (and its model) can integrate.
+fn snapshot_ms(a: &Args) -> Result<usize, String> {
+    let ms = a.f64("ms", 12.0)?;
+    let max = snapgps::snapshot::corr::MAX_CHUNKS;
+    if ms.fract() != 0.0 || ms < 1.0 || ms > max as f64 {
+        return Err(format!("--ms must be a whole number of milliseconds from 1 to {max}"));
+    }
+    Ok(ms as usize)
+}
+
 fn open(a: &Args) -> Result<Signal, String> {
     let path = a.get("input").ok_or("--input FILE is required")?;
     let fe = FrontEnd {
@@ -108,7 +118,7 @@ pub fn cmd_fix(a: &Args) -> Result<(), String> {
     }
     let prior = geodetic_to_ecef(latlon(a.get("prior").ok_or("--prior LAT,LON is required")?)?);
     let (acq, ctn) = settings(a, iono)?;
-    let ms = a.f64("ms", 12.0)? as usize;
+    let ms = snapshot_ms(a)?;
     let start = (a.f64("start", 10.0)? * sig.fe.fs).round() as usize;
     let snap = Snapshot::capture(&sig, start, ms, a.flag("one-bit")).ok_or("snapshot outside the recording")?;
     let t_epoch = t0 + epoch_offset(&snap) / sig.fe.fs;
@@ -485,7 +495,7 @@ pub fn cmd_soc_prep(a: &Args) -> Result<(), String> {
         }
         let prior = geodetic_to_ecef(latlon(a.get("prior").ok_or("--prior LAT,LON is required")?)?);
         let (acq, ctn) = settings(a, iono)?;
-        let ms = a.f64("ms", 12.0)? as usize;
+        let ms = snapshot_ms(a)?;
         let start_s = a.f64("start", 10.0)?;
         let start = (start_s * sig.fe.fs).round() as usize;
         let snap = Snapshot::capture(&sig, start, ms, true).ok_or("snapshot outside the recording")?;

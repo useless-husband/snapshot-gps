@@ -44,8 +44,9 @@ step is half a millisecond of relative range: a prior error moves relative range
 error, which is why the measured limits are about 200 km and 3 minutes. Two additions made it robust inside
 those limits: the reconstruction is repeated from each new solution until the whole milliseconds stop changing,
 and when one satellite had to be dropped, all satellites are tried again from the subset's solution (LS-SAC's
-last step). Before the second addition, 2 of 25 seeded trials with exact observations (128 km, 34 s and
-94 km, 59 s) needed a satellite dropped; after it, all 25 recover the position to under 1 mm.
+last step). Before the second addition, seeded trials with exact observations at 128 km / 34 s and at
+94 km / 59 s needed a satellite dropped; after it, all 25 trials with priors up to 150 km and clocks up to
+60 s off recover the position to under 1 mm.
 
 **Precision of times.** Times of week are about 4e5 s, where one f64 step is 58 ps (1.7 cm of light travel).
 Pseudoranges are therefore formed from small terms: the coarse time split into whole milliseconds plus a

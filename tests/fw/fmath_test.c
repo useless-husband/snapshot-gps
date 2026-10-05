@@ -71,7 +71,9 @@ int main(void)
         if (m != ref || m < 0 || m >= 4000.0) bad++;
     }
     expect("round, floor, rem_euclid mismatches", bad, 0);
-    expect("atan2 axes", fabs(f_atan2(1, 0) - M_PI_2) + fabs(f_atan2(-1, -1) + 0.75 * M_PI) + fabs(f_atan2(0, -1) - M_PI), 1e-15);
+    const double pi = acos(-1.0); /* M_PI is not in strict C11 */
+    expect("atan2 axes", fabs(f_atan2(1, 0) - pi / 2) + fabs(f_atan2(-1, -1) + 0.75 * pi) + fabs(f_atan2(0, -1) - pi),
+           1e-15);
     printf("%s\n", failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;
 }

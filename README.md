@@ -165,8 +165,9 @@ PASS
   oscillator drifts by more than ~250 Hz between snapshots would need more frequency bins, each one more
   accelerator job (972,302 cycles) per satellite.
 * **Accuracy floor.** No maximum-likelihood or direct-position-estimation refinement (SnapperGPS's further
-  steps), no height aiding, no carrier phase. Snapshot positions are about 3x noisier than the full receiver's
-  (HDOP is worse with the extra time unknown, and 12 ms averages much less noise than tracking does).
+  steps), no height aiding, no carrier phase. Snapshot positions are several times noisier than the full
+  receiver's single fixes (1.9 m per horizontal axis): HDOP is worse with the extra time unknown (3.2 against
+  1.7) and 12 ms averages far less noise than tracking does.
 * **The clock may be off by at most about 3 minutes**, the position by about 200 km; beyond that the whole
   milliseconds cannot be reconstructed and no search over time hypotheses is attempted.
 * **Navigation in soft-float dominates the CPU time** (22 M cycles, 300 k per satellite geometry evaluation);
