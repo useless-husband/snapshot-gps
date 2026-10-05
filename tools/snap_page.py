@@ -81,7 +81,7 @@ def nice_ticks(lo, hi, n=5):
     return out
 
 
-def chart(series, xlabel, ylabel, w=640, h=300, xlog=False, ymax=None, xmax=None, points=True, legend=True):
+def chart(series, xlabel, ylabel, w=640, h=300, xlog=False, ymax=None, xmax=None, points=True, legend="tr"):
     """series: list of (label, colour var, [(x, y)])"""
     L, R, T, B = 58, 16, 12, 42
     xs = [x for _, _, pts in series for x, _ in pts]
@@ -111,8 +111,10 @@ def chart(series, xlabel, ylabel, w=640, h=300, xlog=False, ymax=None, xmax=None
         if points:
             o += [f'<circle cx="{sx(x):.1f}" cy="{sy(y):.1f}" r="3" fill="var({col})"/>' for x, y in pts]
         if legend:
-            o.append(f'<rect x="{L+10}" y="{T+6+i*17}" width="12" height="3" fill="var({col})"/>'
-                     f'<text x="{L+28}" y="{T+11+i*17}">{esc(label)}</text>')
+            lx = w - R - 190
+            ly = T + 6 + i * 17 if legend == "tr" else h - B - 12 - (len(series) - 1 - i) * 17
+            o.append(f'<rect x="{lx}" y="{ly}" width="12" height="3" fill="var({col})"/>'
+                     f'<text x="{lx+18}" y="{ly+5}">{esc(label)}</text>')
     o.append("</svg>")
     return "".join(o)
 
@@ -139,7 +141,7 @@ def scatter(pts, refs, w=420, h=420, span=80.0):
 
 def bars(items, w=640, unit="M cycles", scale=1e6):
     """horizontal bars: (label, value, colour var)"""
-    L, R, rowh = 230, 70, 26
+    L, R, rowh = 230, 120, 26
     vmax = max(v for _, v, _ in items) or 1
     h = rowh * len(items) + 8
     o = [f'<svg viewBox="0 0 {w} {h}" width="{w}" role="img">']
@@ -148,7 +150,7 @@ def bars(items, w=640, unit="M cycles", scale=1e6):
         bw = (w - L - R) * v / vmax
         o.append(f'<text x="{L-8}" y="{y+16}" text-anchor="end">{esc(label)}</text>'
                  f'<rect x="{L}" y="{y+3}" width="{bw:.1f}" height="17" fill="var({col})"/>'
-                 f'<text x="{L+bw+6:.1f}" y="{y+16}">{v/scale:.1f} {unit}</text>')
+                 f'<text x="{L+bw+6:.1f}" y="{y+16}">{v/scale:.{1 if v >= scale else 2}f} {unit}</text>')
     o.append("</svg>")
     return "".join(o)
 
@@ -179,7 +181,7 @@ def main():
                 f'rooftop, 2013-04-04, 100 s at 4 MS/s; ephemerides: IGS broadcast file of the day. {int(n)} '
                 f'snapshots per setting, one every {summ["start_step_s"]:g} s.</p>')
     socs = []
-    for f in sorted(glob.glob(os.path.join(a.soc, "real_*.json")), key=lambda p: float(re.findall(r"real_([\d.]+)", p)[0])):
+    for f in sorted(glob.glob(os.path.join(a.soc, "real_*.json")), key=lambda p: float(re.findall(r"real_([\d.]+)\.json", p)[0])):
         d = json.load(open(f))
         d["start"] = float(re.findall(r"real_([\d.]+)\.json", f)[0])
         socs.append(d)
@@ -227,7 +229,8 @@ def main():
         e = sorted(float(r["err_h_m"]) for r in by_case[name] if r["ok"] == "1")
         pts = [(v, 100.0 * (i + 1) / len(by_case[name])) for i, v in enumerate(e) if v <= 200]
         ser.append((name.replace("len", "").replace("_", " ms, ").replace("1bit", "1-bit").replace("i16", "16-bit"), col, pts))
-    body.append(chart(ser, "horizontal error, m", "% of snapshots with a smaller error", ymax=100, xmax=200, points=False))
+    body.append(chart(ser, "horizontal error, m", "% of snapshots with a smaller error", ymax=100, xmax=200, points=False,
+                      legend="br"))
 
     # ---- scatter
     body.append("<h2>Where the 12 ms one-bit fixes land</h2>")
@@ -242,8 +245,9 @@ def main():
     body.append("<h2>How coarse may the prior position and the time be?</h2>")
     pk = sorted((c["prior_km"], pct(c)) for k, c in cases.items() if k.startswith("prior") or k == "len12_1bit")
     tk = sorted((c["time_err_s"], pct(c)) for k, c in cases.items() if k.startswith("time"))
-    body.append(chart([("success, %", "--c1", pk)], "prior position error, km", "success, %", ymax=100))
-    body.append(chart([("success, %", "--c2", tk)], "clock error, s", "success, %", ymax=100))
+    body.append(chart([("12 ms one-bit snapshots", "--c1", pk)], "prior position error, km", "success, %", ymax=100,
+                      legend="br"))
+    body.append(chart([("12 ms one-bit snapshots", "--c2", tk)], "clock error, s", "success, %", ymax=100, legend="br"))
     t = [[f'{c["prior_km"]:g} km', f'{c["time_err_s"]:g} s', f"{pct(c):.1f}%", f'{c["false_fixes"]:.0f}',
           fmt(c["median_h_m"]), fmt(c["p95_h_m"]), fmt(c["median_time_err_ms"], 2)]
          for k, c in sorted(cases.items(), key=lambda kv: (kv[1]["prior_km"], kv[1]["time_err_s"]))

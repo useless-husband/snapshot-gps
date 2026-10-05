@@ -71,8 +71,8 @@ P[k]     = sum over m = 0..K-1 of |c_m[k]|^2
 Coherent sums last one code period; they are added non-coherently, so a data-bit flip costs nothing. Under
 noise only, each P[k] / mean(P) follows a Gamma(K, 1/K) distribution, so the detection threshold for a
 false-alarm probability of 1e-3 per satellite over 3 x 4,000 cells is `Q^-1(K, 1e-3 / 12000) / K` (3.3 for
-K = 12, 16.3 for K = 1). Measured on 512 noise-only one-bit searches: at most 3 false alarms are allowed by the
-test (0.5 expected).
+K = 12, 16.3 for K = 1). On 512 noise-only one-bit searches through the accelerator model there were 2 false
+alarms where 0.5 are expected (with so few trials, 2 or more happens 9% of the time; the test allows 3).
 
 The peak is refined assuming a triangular correlation amplitude a(x) = A (1 - |x - d| / W): with a_-1, a_0, a_+1
 the square roots of the powers around the peak, `d = (a_+1 - a_-1) / (2 (a_0 - min(a_-1, a_+1)))`, exact for any
@@ -179,7 +179,7 @@ geometry is weak.
 Cycle breakdown (within 0.2% for all five): copying samples 0.04 M, visibility prediction 7.2 M, acquisition
 27.1 M (accelerator 23.3 M, the CPU reading 24 x 4,000 results 3.8 M), navigation 21.8 M (70 satellite-geometry
 evaluations at about 300,000 cycles each). Measured soft-float costs: add 165, multiply 223, divide 333
-cycles; sin 7,200; atan2 15,500; one orbit with velocity 131,000.
+cycles; sin 6,850; atan2 14,700; one orbit with velocity 125,000.
 
 Synthesis (Yosys, XC7S50): accelerator 9,554 LUTs, 13,390 flip-flops, 8 BRAM36, 2 DSP48; whole SoC with
 128 KiB RAM 18,882 LUTs (58%), 17,151 flip-flops (26%), 46.5 BRAM36 (62%), 6 DSP48.

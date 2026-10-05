@@ -14,7 +14,7 @@ REF := 41.2748011,1.9875382
 REAL_ARGS := --input $(REC) --format i16iq --fs 4e6 --doppler-span 15000 \
 	--truth $(REF) --ref-nav data/brdc0940.13n --ref-sp3 data/igs17344.sp3 --threads $(JOBS)
 
-.PHONY: all build test lint fmt data real demo bench mutants page clean snap calibrate sweep
+.PHONY: all build test lint fmt data real synthetic demo bench mutants page clean snap calibrate sweep
 
 # ------------------------------------------------------------ snapshot receiver
 NAV := data/brdc0940.13n
@@ -52,8 +52,8 @@ fmt:
 data:
 	sh scripts/fetch_data.sh
 
-# 27 s synthetic recording with known position (Taipei), then process it
-synth: build
+# the full receiver on a 27 s synthetic recording with known position (Taipei)
+synthetic: build
 	@mkdir -p out/synth
 	$(BIN) synth --out out/synth/rec.bin --truth out/synth/truth.json --seconds 27 --seed 4
 	$(BIN) run --input out/synth/rec.bin --format i8iq --fs 2.048e6 --doppler-span 6000 \
@@ -64,6 +64,19 @@ synth: build
 real: build data
 	$(BIN) run $(REAL_ARGS) --grid-prn auto --out out/real
 	$(BIN) run $(REAL_ARGS) --assist-nav data/brdc0940.13n --out out/real-iono
+
+# one 12 ms one-bit snapshot, 10 s into the recording -> a position
+snap: build data
+	$(BIN) fix $(SNAP_ARGS) --start 10 --time $$(($(T0) + 10)) --ms 12 --one-bit --fe-offset $(FE_OFFSET)
+
+calibrate: build data
+	$(BIN) calibrate --input $(REC) --nav $(NAV) --prior $(PRIOR) --time $(T0) --start 0.5
+
+# the experiment: 197 snapshots x 31 settings, compared with the full receiver
+out/real/fixes.csv:
+	$(MAKE) real
+sweep: build data out/real/fixes.csv
+	$(BIN) sweep --input $(REC) --nav $(NAV) --reference out/real/fixes.csv --out out/snap --threads $(JOBS)
 
 # docs/results.html from out/snap, out/soc, out/real and build/synth
 page:

@@ -132,7 +132,7 @@ about 45 bits, and Kepler's equation, the rotations and the least squares each h
 variable would need its own Q format and overflow proof. *Single precision*: 24-bit mantissas place a
 satellite to about 2 m before any arithmetic. *Double precision in software*: compiler-rt's builtins are the
 code clang itself expects for targets without an FPU, IEEE-correct, and need no changes to the algorithms. The
-cost was measured on the simulated core (`make fw-bench`): add 165, multiply 223, divide 333 cycles. The
+cost was measured on the simulated core (`make fw-bench`): add 34, multiply 89, divide 169 cycles (warm caches). The
 builtins are fetched from llvm-project at the commit of LLVM 23.1.2 (a sparse checkout of
 `compiler-rt/lib/builtins`, about 4 s) and compiled for rv32im; only the 16 source files the firmware needs are
 built (the 64-bit integer divisions come from rv32-pipeline's runtime).
@@ -156,8 +156,8 @@ accelerator's bit-exact model. A job matches only if all seven numbers are ident
 ### Trade-offs rejected (chip)
 
 * **More lanes.** 400 lanes would halve the accelerator time but roughly double its area (each lane is 64
-  flip-flops and about 40 LUTs); with the
-  navigation already taking as many cycles as the correlation, the CPU is the next bottleneck.
+  flip-flops and about 40 LUTs); with the navigation already taking as many cycles as the correlation, the
+  CPU is the next bottleneck.
 * **A peak finder in hardware.** It would save the 3.8 M cycles the CPU spends reading results; kept out so that
   the firmware sees every power and the bit-exact check covers the whole result memory.
 * **A floating-point unit.** The obvious fix for the 21.8 M navigation cycles, but it would mean modifying the

@@ -1,6 +1,7 @@
 /* Cycle cost of the firmware's floating-point building blocks on the
  * simulated core (make fw-bench).  Each line: cycles per call, averaged
- * over a loop whose own overhead is measured and subtracted. */
+ * over a warm loop whose own overhead (the same loop storing x) is measured
+ * and subtracted. */
 #include <stdint.h>
 
 #include "fmath.h"
@@ -10,31 +11,37 @@
 static volatile double sink;
 #define N 200
 
+/* each loop runs once to warm the caches, then once measured */
+#define LOOP(expr)                                               \
+    for (int i = 0; i < N; i++) {                                \
+        double x = 0.37 + (double)i * 0.011;                     \
+        (void)x;                                                 \
+        sink = (expr);                                           \
+    }
+#define MEASURE(var, expr)                                       \
+    do {                                                         \
+        LOOP(expr);                                              \
+        uint64_t t0_ = rdcycle64();                              \
+        LOOP(expr);                                              \
+        var = rdcycle64() - t0_;                                 \
+    } while (0)
 #define TIME(label, expr)                                        \
     do {                                                         \
-        uint64_t t0 = rdcycle64();                               \
-        for (int i = 0; i < N; i++) {                            \
-            double x = 0.37 + (double)i * 0.011;                 \
-            (void)x;                                             \
-            sink = (expr);                                       \
-        }                                                        \
-        uint64_t t = rdcycle64() - t0;                           \
-        printf("%-28s %6u cycles\n", label, (unsigned)((t - base) / N)); \
+        uint64_t t_;                                             \
+        MEASURE(t_, expr);                                       \
+        uint64_t d_ = t_ > base ? (t_ - base) / N : 0;           \
+        printf("%-28s %6u cycles\n", label, (unsigned)d_);       \
     } while (0)
 
 int main(void)
 {
-    uint64_t t0 = rdcycle64();
-    for (int i = 0; i < N; i++) {
-        double x = 0.37 + (double)i * 0.011;
-        sink = x;
-    }
-    uint64_t base = rdcycle64() - t0;
+    uint64_t base;
+    MEASURE(base, x);
     volatile double y = 1.234567, z = 7.654321;
     TIME("add (__adddf3)", x + y);
     TIME("multiply (__muldf3)", x * y);
     TIME("divide (__divdf3)", x / z);
-    TIME("compare (__ltdf2)", (double)(x < y));
+    TIME("compare and convert back", (double)(x < y));
     TIME("sqrt", f_sqrt(x));
     TIME("sin", f_sin(x));
     TIME("sincos", ({ double s, c; f_sincos(x, &s, &c); s + c; }));

@@ -96,7 +96,7 @@ PASS
 ## How it works
 
 ```
- recording ──► 12 ms, signs of I and Q only (12 KiB)
+ recording ──► 12 ms, signs of I and Q only (12 kB)
                     │
  ephemerides ─┐     ▼
  coarse time ─┼─► which satellites are up, and their Doppler (± 1 frequency bin of 250 Hz)
@@ -145,13 +145,13 @@ PASS
 
 | command | what it checks | result |
 |---|---|---|
-| `make test` | 67 Rust unit and integration tests: C/A codes vs IS-GPS-200, correlators (FFT vs direct sum, bit-exact), CTN from exact code phases with priors up to 150 km and clocks up to 60 s off (25 seeded trials, error < 1 mm), outlier removal, light time vs the independent signal generator (< 1 mm), synthetic one-bit snapshots, CFAR false-alarm rate, the full receiver | all pass |
+| `make test` | 73 Rust unit and integration tests (plus `make fw-test`): C/A codes vs IS-GPS-200, correlators (FFT vs direct sum, bit-exact), CTN from exact code phases with priors up to 150 km and clocks up to 60 s off (25 seeded trials, error < 1 mm), outlier removal, light time vs the independent signal generator (< 1 mm), synthetic one-bit snapshots, CFAR false-alarm rate, the full receiver | all pass |
 | `make accel-test` | the accelerator RTL against the Rust model, word for word over all 4,000 powers, 7 jobs (1-14 ms, PRN 1-32, frequencies up to ±2 MHz) at 200 and 128 lanes; cycle formula; invalid configurations; writes during a job | bit-exact, cycles exact |
-| `make fw-test` | `fw/fmath.c` against the C library on 2 million random arguments | ≤ 6.6e-16 relative |
+| `make fw-test` | `fw/fmath.c` against the C library on 2 million random arguments (part of `make test`) | ≤ 6.6e-16 relative |
 | `make soc-test` | a synthetic snapshot through the whole SoC: every accelerator job, every detection and the fix against the host | 24/24 jobs, fix 0.5 µm from the host, 6.0 m from the truth |
 | `make soc-real` | five real snapshots through the SoC (needs `make data`) | all pass, see above |
 | `make sweep` | the experiment above: 31 settings x 197 snapshots | out/snap |
-| `make mutants` | 50 deliberate one-line bugs in the Rust code, the RTL and the firmware; the matching checks must fail for each | see [mutants.md](docs/mutants.md) |
+| `make mutants` | 50 deliberate one-line bugs in the Rust code, the RTL and the firmware; the matching checks must fail for each | 50 of 50 caught ([mutants.md](docs/mutants.md)) |
 | `make synth` | Yosys synthesis of the accelerator and the SoC for the XC7S50; fails if it does not fit | [report](hw/synth/report.md) |
 
 ## Limitations
@@ -162,8 +162,8 @@ PASS
 * **Not on silicon or an FPGA.** The SoC runs only in Verilator; the synthesis figures are Yosys cell counts
   without place and route, timing or power. The 50 MHz clock is an assumption.
 * **The front-end frequency error is calibrated** once with a wide search (as SnapperGPS does); a radio whose
-  oscillator drifts by more than ~250 Hz between snapshots would need a wider search (3x the cycles per extra
-  pair of bins).
+  oscillator drifts by more than ~250 Hz between snapshots would need more frequency bins, each one more
+  accelerator job (972,302 cycles) per satellite.
 * **Accuracy floor.** No maximum-likelihood or direct-position-estimation refinement (SnapperGPS's further
   steps), no height aiding, no carrier phase. Snapshot positions are about 3x noisier than the full receiver's
   (HDOP is worse with the extra time unknown, and 12 ms averages much less noise than tracking does).
@@ -202,17 +202,18 @@ the RISC-V target (clang and ld.lld; the CI uses LLVM 23 from apt.llvm.org). Dou
 on macOS walks through everything in Chinese.
 
 ```
-make test          # Rust tests (the real-data tests say SKIPPED without the data)
+make test          # Rust tests and the firmware maths (real-data tests say SKIPPED without the data)
 make data          # 1.1 GB recording + IGS files, SHA-256 checked, never committed
 make snap          # one snapshot fix;   make sweep: the whole experiment (~25 s)
-make accel-test    # accelerator RTL vs the model
-make soc-test      # synthetic snapshot on the SoC;  make soc-real: five real ones
+make hw-test       # lint, copied-CPU checksums, accelerator RTL vs the model, synthetic snapshot on the SoC
+make soc-real      # five real snapshots on the SoC;  make fw-bench: soft-float cycle costs
 make synth         # Yosys resource figures
-make page          # docs/results.html from out/
+make page          # docs/results.html from out/ (make demo runs everything)
 ```
 
 The full reference receiver is still here: `snapshot-gps run` (acquisition, tracking, navigation-message decoding
-and PVT; `make real`), which provides the reference position and the true time of every sample.
+and PVT; `make real`, and `make synthetic` on a generated recording with exact truth), which provides the
+reference position and the true time of every sample.
 
 ## Licences and data
 
