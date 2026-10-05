@@ -11,7 +11,7 @@ use snapgps::io::{FrontEnd, SampleFormat, Signal};
 use snapgps::snapshot::acquire::{acquire_prn, epoch_offset, AcqSettings};
 use snapgps::snapshot::capture::Snapshot;
 use snapgps::snapshot::corr::{Correlate, FloatCorrelator, HwModel};
-use snapgps::snapshot::ctn::{self, sat_geom, wrap_ms, CodeObs, CtnConfig, MS};
+use snapgps::snapshot::ctn::{self, sat_geom, wrap_ms, CodeObs, CtnConfig, RxFrame, MS};
 use snapgps::snapshot::experiment::displaced_prior;
 use snapgps::snapshot::process;
 use snapgps::synth::{default_iono, visible_constellation, SynthConfig, SynthSat};
@@ -29,7 +29,7 @@ fn horiz(a: Vec3, b: Vec3) -> f64 {
 fn exact_obs(ephs: &[Ephemeris], truth: Vec3, t: f64, cfg: &CtnConfig) -> Vec<CodeObs> {
     ephs.iter()
         .map(|e| {
-            let g = sat_geom(e, truth, t, cfg);
+            let g = sat_geom(e, &RxFrame::new(truth), t, cfg);
             // g.t_sv is ~4e5 s, where one f64 step is ~2 cm of light travel:
             // build phi from small terms instead (the rounding of t_frac is
             // common to all satellites)
@@ -122,7 +122,7 @@ fn whole_milliseconds_differ_between_satellites() {
     let t = START_SOW;
     let ms: Vec<i64> = ephs
         .iter()
-        .map(|e| ((t - sat_geom(e, truth, t, &cfg()).t_sv) / MS).floor() as i64)
+        .map(|e| ((t - sat_geom(e, &RxFrame::new(truth), t, &cfg()).t_sv) / MS).floor() as i64)
         .collect();
     let spread = ms.iter().max().unwrap() - ms.iter().min().unwrap();
     assert!(spread >= 5, "flight times span only {spread} ms");

@@ -569,6 +569,8 @@ fn main() {
         Some("synth") => Args::parse(&argv[1..]).and_then(|a| cmd_synth(&a)),
         Some("fix") => Args::parse(&argv[1..]).and_then(|a| snapcli::cmd_fix(&a)),
         Some("calibrate") => Args::parse(&argv[1..]).and_then(|a| snapcli::cmd_calibrate(&a)),
+        Some("soc-prep") => Args::parse(&argv[1..]).and_then(|a| snapcli::cmd_soc_prep(&a)),
+        Some("soc-check") => Args::parse(&argv[1..]).and_then(|a| snapcli::cmd_soc_check(&a)),
         Some("vectors") => Args::parse(&argv[1..]).and_then(|a| snapcli::cmd_vectors(&a)),
         Some("sweep") => Args::parse(&argv[1..]).and_then(|a| snapcli::cmd_sweep(&a)),
         Some("codes") => {

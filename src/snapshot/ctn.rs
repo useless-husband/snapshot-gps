@@ -26,8 +26,8 @@
 //! step.
 
 use crate::atmos::klobuchar;
-use crate::consts::C;
-use crate::coords::{az_el, ecef_to_geodetic, enu_matrix, norm, sub, Vec3};
+use crate::consts::{wrap_week, C, F_REL};
+use crate::coords::{dot, ecef_to_geodetic, enu_matrix, norm, sub, Geodetic, Vec3};
 use crate::ephem::Ephemeris;
 use crate::navmsg::IonoParams;
 use crate::pvt::earth_rotation;
@@ -122,29 +122,67 @@ pub fn tropo_simple(el: f64) -> f64 {
     }
 }
 
-/// Satellite geometry at receiver `p` (ECEF) and GPS time `t`.
-pub fn sat_geom(eph: &Ephemeris, p: Vec3, t: f64, cfg: &CtnConfig) -> SatGeom {
+/// The receiver point with its geodetic coordinates and local frame,
+/// computed once per iteration and shared by all satellites.
+#[derive(Clone, Copy, Debug)]
+pub struct RxFrame {
+    pub p: Vec3,
+    pub geo: Geodetic,
+    pub enu: [[f64; 3]; 3],
+    /// Atmospheric corrections only make sense near the ground.
+    pub near_ground: bool,
+}
+
+impl RxFrame {
+    pub fn new(p: Vec3) -> Self {
+        let geo = ecef_to_geodetic(p);
+        Self {
+            p,
+            geo,
+            enu: enu_matrix(geo),
+            near_ground: norm(p) > 6.0e6,
+        }
+    }
+}
+
+/// Satellite geometry seen from `rx` at GPS time `t`: light time by three
+/// fixed-point steps with the Sagnac rotation, azimuth and elevation in the
+/// receiver's local frame, the satellite clock (with the relativistic term
+/// from the last orbit evaluation's eccentric anomaly) and the range rate
+/// from a 1 s central difference of the orbit.
+pub fn sat_geom(eph: &Ephemeris, rx: &RxFrame, t: f64, cfg: &CtnConfig) -> SatGeom {
+    let p = rx.p;
     let mut tau = 0.075;
     let mut sat = [0.0; 3];
+    let mut ecc = 0.0;
     for _ in 0..3 {
-        sat = earth_rotation(eph.position(t - tau).pos, tau);
+        let st = eph.position(t - tau);
+        ecc = st.ecc_anomaly;
+        sat = earth_rotation(st.pos, tau);
         tau = norm(sub(sat, p)) / C;
     }
     let d = sub(sat, p);
     let range = norm(d);
     let los = [d[0] / range, d[1] / range, d[2] / range];
-    let (az, el) = az_el(p, sat);
+    let m = &rx.enu;
+    let (e, n, u) = (dot(m[0], d), dot(m[1], d), dot(m[2], d));
+    let mut az = e.atan2(n);
+    if az < 0.0 {
+        az += 2.0 * std::f64::consts::PI;
+    }
+    let el = u.atan2((e * e + n * n).sqrt());
     let mut atm = 0.0;
-    if norm(p) > 6.0e6 {
+    if rx.near_ground {
         if let Some(io) = &cfg.iono {
-            atm += klobuchar(io, ecef_to_geodetic(p), az, el, t);
+            atm += klobuchar(io, rx.geo, az, el, t);
         }
         if cfg.tropo {
             atm += tropo_simple(el);
         }
     }
     let t_tx = t - (range + atm) / C;
-    let clk = eph.clock_offset(t_tx);
+    let dtc = wrap_week(t_tx - eph.toc);
+    let clk = eph.af0 + eph.af1 * dtc + eph.af2 * dtc * dtc + F_REL * eph.e * eph.sqrt_a * ecc.sin() - eph.tgd;
     // ECEF velocity by a central difference (includes the frame rotation)
     let a = eph.position(t_tx - 0.5).pos;
     let b = eph.position(t_tx + 0.5).pos;
@@ -199,7 +237,8 @@ pub fn solve_set(
     let mut res = vec![0.0; n];
     for _outer in 0..4 {
         // 1. whole milliseconds relative to the reference
-        let geo: Vec<SatGeom> = (0..n).map(|i| sat_geom(ephs[i], p, t_c + dt, cfg)).collect();
+        let rx = RxFrame::new(p);
+        let geo: Vec<SatGeom> = (0..n).map(|i| sat_geom(ephs[i], &rx, t_c + dt, cfg)).collect();
         let off = wrap_ms(obs[r].phi - geo[r].t_sv);
         let new_whole: Vec<i64> = (0..n)
             .map(|i| ((geo[i].t_sv + off - obs[i].phi) / MS).round() as i64)
@@ -222,8 +261,9 @@ pub fn solve_set(
             iterations += 1;
             let mut hth = [[0.0; 5]; 5];
             let mut hty = [0.0; 5];
+            let rx = RxFrame::new(p);
             for i in 0..n {
-                let g = sat_geom(ephs[i], p, t_c + dt, cfg);
+                let g = sat_geom(ephs[i], &rx, t_c + dt, cfg);
                 res[i] = rho[i] - (g.range + g.atm - C * g.clk + b);
                 let h = [-g.los[0], -g.los[1], -g.los[2], 1.0, g.range_rate];
                 for j in 0..5 {
@@ -254,14 +294,15 @@ pub fn solve_set(
     }
     // final residuals at the solution
     let mut ss = 0.0;
+    let rx = RxFrame::new(p);
     for i in 0..n {
-        let g = sat_geom(ephs[i], p, t_c + dt, cfg);
+        let g = sat_geom(ephs[i], &rx, t_c + dt, cfg);
         res[i] = rho[i] - (g.range + g.atm - C * g.clk + b);
         ss += res[i] * res[i];
     }
     let rms = (ss / n as f64).sqrt();
-    let geo = ecef_to_geodetic(p);
-    let m = enu_matrix(geo);
+    let geo = rx.geo;
+    let m = rx.enu;
     let mut qe = [[0.0; 3]; 3];
     for a in 0..3 {
         for c in 0..3 {
@@ -357,7 +398,7 @@ pub fn for_each_subset(n: usize, k: usize, f: &mut dyn FnMut(&[usize])) {
 
 /// Doppler (Hz) a static receiver at `p` sees at time `t`.
 pub fn predicted_doppler(eph: &Ephemeris, p: Vec3, t: f64, cfg: &CtnConfig) -> (f64, SatGeom) {
-    let g = sat_geom(eph, p, t, cfg);
+    let g = sat_geom(eph, &RxFrame::new(p), t, cfg);
     (-g.range_rate * crate::consts::F_L1 / C, g)
 }
 

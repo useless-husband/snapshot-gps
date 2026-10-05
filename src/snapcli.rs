@@ -41,6 +41,11 @@ snapshot commands:
   snapshot-gps vectors  --out DIR [--seed N]
                          accelerator test vectors (one-bit samples, jobs, expected powers)
 
+  snapshot-gps soc-prep  --out DIR (--synthetic SEED | --input FILE --nav RINEX --time SOW --prior ...)
+                         RAM data and expected output for one SoC run
+  snapshot-gps soc-check --dir DIR --log FILE [--tol M] [--truth LAT,LON,H] [--json FILE]
+                         compare the firmware's console log with the host
+
   --threads N         sweep workers                              (default 4)
   --quick             sweep: every 4th start time only
 ";
@@ -405,4 +410,174 @@ pub fn cmd_vectors(a: &Args) -> Result<(), String> {
     let n = snapgps::snapshot::blob::accel_vectors(&dir, seed).map_err(|e| e.to_string())?;
     println!("wrote {n} accelerator jobs to {} (seed {seed})", dir.display());
     Ok(())
+}
+
+/// The synthetic scene of the CI SoC test (same as tests/snapshot.rs):
+/// 8 satellites at 45 dB-Hz seen from Taipei, 14 ms at 4 MS/s.
+fn synthetic_scene(seed: u64) -> (Snapshot, Vec<snapgps::ephem::Ephemeris>, f64, Geodetic) {
+    use snapgps::synth::{default_iono, visible_constellation, SynthConfig, SynthSat};
+    let rx = Geodetic::from_deg(25.0174, 121.5398, 30.0);
+    let (week, sow, bias) = (2400, 367_198.0, 2.5e-4);
+    let mut ephs = visible_constellation(rx, week, sow, 10.0, 4);
+    ephs.truncate(8);
+    let cfg = SynthConfig {
+        fe: FrontEnd {
+            format: SampleFormat::I8Iq,
+            fs: 4e6,
+            f_if: 0.0,
+        },
+        duration: 0.014,
+        start_sow: sow,
+        week,
+        rx,
+        clock_bias: bias,
+        clock_drift: 0.0,
+        noise_sigma: 12.0,
+        seed,
+        iono: Some(default_iono()),
+        tropo: true,
+        sats: ephs
+            .iter()
+            .map(|eph| SynthSat {
+                eph: eph.clone(),
+                cn0: 45.0,
+            })
+            .collect(),
+    };
+    let (bytes, _) = cfg.generate_bytes(2);
+    let sig = Signal::from_bytes(bytes, cfg.fe);
+    let snap = Snapshot::capture(&sig, 4000, 12, true).expect("14 ms recorded");
+    // true GPS time of the first snapshot sample
+    let t_first = sow + 4000.0 / 4e6 - bias;
+    ephs.sort_by_key(|e| e.prn);
+    (snap, ephs, t_first, rx)
+}
+
+pub fn cmd_soc_prep(a: &Args) -> Result<(), String> {
+    use snapgps::snapshot::experiment::displaced_prior;
+    use snapgps::snapshot::soc::prepare;
+    let dir = PathBuf::from(a.get("out").ok_or("--out DIR is required")?);
+    let (snap, ephs, t_first, prior, acq, ctn, truth) = if let Some(seed) = a.get("synthetic") {
+        let seed: u64 = seed.parse().map_err(|_| "--synthetic SEED")?;
+        let (snap, ephs, t_true, rx) = synthetic_scene(seed);
+        let truth = geodetic_to_ecef(rx);
+        let ctn = CtnConfig {
+            iono: Some(snapgps::synth::default_iono()),
+            ..CtnConfig::default()
+        };
+        // coarse time 3 s off, prior 30 km away
+        (
+            snap,
+            ephs,
+            t_true + 3.0,
+            displaced_prior(truth, 30e3, 2.0),
+            AcqSettings::default(),
+            ctn,
+            truth,
+        )
+    } else {
+        let sig = open(a)?;
+        let (all, iono) = load_nav(a.get("nav").ok_or("--nav RINEX is required")?)?;
+        let t0 = a.f64("time", f64::NAN)?;
+        if !t0.is_finite() {
+            return Err("--time SOW is required".into());
+        }
+        let prior = geodetic_to_ecef(latlon(a.get("prior").ok_or("--prior LAT,LON is required")?)?);
+        let (acq, ctn) = settings(a, iono)?;
+        let ms = a.f64("ms", 12.0)? as usize;
+        let start_s = a.f64("start", 10.0)?;
+        let start = (start_s * sig.fe.fs).round() as usize;
+        let snap = Snapshot::capture(&sig, start, ms, true).ok_or("snapshot outside the recording")?;
+        let t_first = t0 + start_s;
+        let ephs = select_ephemerides(&all, t_first);
+        let truth = match a.get("truth") {
+            Some(t) => geodetic_to_ecef(latlon(t)?),
+            None => [f64::NAN; 3],
+        };
+        (snap, ephs, t_first, prior, acq, ctn, truth)
+    };
+    let text = prepare(&dir, &snap, &ephs, t_first, prior, &acq, &ctn).map_err(|e| e.to_string())?;
+    let g = ecef_to_geodetic(truth);
+    std::fs::write(
+        dir.join("truth.txt"),
+        format!("{:.9},{:.9},{:.3}\n", g.lat.to_degrees(), g.lon.to_degrees(), g.h),
+    )
+    .map_err(|e| e.to_string())?;
+    println!(
+        "{}: {} ms one-bit snapshot, {} ephemerides, {} accelerator jobs expected",
+        dir.display(),
+        snap.n_ms(),
+        ephs.len(),
+        text.lines().filter(|l| l.starts_with("job")).count()
+    );
+    Ok(())
+}
+
+pub fn cmd_soc_check(a: &Args) -> Result<(), String> {
+    use snapgps::snapshot::soc::check;
+    let dir = PathBuf::from(a.get("dir").ok_or("--dir DIR is required")?);
+    let log_path = a.get("log").ok_or("--log FILE is required")?;
+    let log = std::fs::read_to_string(log_path).map_err(|e| format!("{log_path}: {e}"))?;
+    let expect = std::fs::read_to_string(dir.join("expect.txt")).map_err(|e| e.to_string())?;
+    let tol = a.f64("tol", 1e-3)?;
+    let c = check(&log, &expect, tol);
+    let truth = match a.get("truth") {
+        Some(t) => Some(geodetic_to_ecef(latlon(t)?)),
+        None => std::fs::read_to_string(dir.join("truth.txt"))
+            .ok()
+            .and_then(|t| latlon(t.trim()).ok())
+            .map(geodetic_to_ecef)
+            .filter(|p| p[0].is_finite()),
+    };
+    println!("accelerator jobs bit-exact: {}/{}", c.jobs_exact, c.jobs);
+    println!("detections agreeing:        {}/{}", c.dets_agree, c.dets);
+    let mut err_h = f64::NAN;
+    if c.fix_both {
+        println!(
+            "fix: firmware vs host {:.3e} m, time {:.1e} s; {} satellites, {}",
+            c.fix_diff_m,
+            c.fix_dt_diff_s,
+            c.fw_sats,
+            if c.fw_ok { "accepted" } else { "rejected" }
+        );
+        if let (Some(p), Some(t)) = (c.fw_pos, truth) {
+            let e = ecef_to_enu(p, t);
+            err_h = (e[0] * e[0] + e[1] * e[1]).sqrt();
+            let g = ecef_to_geodetic(p);
+            println!(
+                "firmware position {:.6} N {:.6} E {:.1} m: {:.1} m horizontal from the reference",
+                g.lat.to_degrees(),
+                g.lon.to_degrees(),
+                g.h,
+                err_h
+            );
+        }
+    }
+    let cyc: Vec<String> = c.cycles.iter().map(|(k, v)| format!("{k} {v}")).collect();
+    println!("cycles: {}", cyc.join(", "));
+    if let Some(path) = a.get("json") {
+        let mut kv: Vec<(&str, J)> = vec![
+            ("jobs", J::n(c.jobs as f64)),
+            ("jobs_bit_exact", J::n(c.jobs_exact as f64)),
+            ("detections", J::n(c.dets as f64)),
+            ("detections_agree", J::n(c.dets_agree as f64)),
+            ("fix_ok", J::Bool(c.fw_ok)),
+            ("sats", J::n(c.fw_sats as f64)),
+            ("fix_diff_m", J::n(c.fix_diff_m)),
+            ("err_h_m", J::n(err_h)),
+            ("problems", J::n(c.problems.len() as f64)),
+        ];
+        let cycles = J::Obj(c.cycles.iter().map(|(k, v)| (k.clone(), J::n(*v as f64))).collect());
+        kv.push(("cycles", cycles));
+        std::fs::write(path, J::obj(kv).to_string_pretty()).map_err(|e| e.to_string())?;
+    }
+    if c.problems.is_empty() {
+        println!("PASS");
+        Ok(())
+    } else {
+        for p in &c.problems {
+            println!("problem: {p}");
+        }
+        Err("the firmware disagrees with the host".into())
+    }
 }

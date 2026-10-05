@@ -142,3 +142,77 @@ accel-test: build/accel_tb build/accel_tb_l128 build/vectors/jobs.txt
 hw-lint:
 	$(VERILATOR) --lint-only -Wall --top-module snap_corr $(ACCEL_RTL)
 	@echo "hw-lint: verilator -Wall clean"
+
+# ------------------------------------------------------------------ firmware
+# RISC-V cross compiler: clang with the riscv32 target and lld (Homebrew's
+# LLVM on macOS; CI installs clang-23/lld-23 from apt.llvm.org).
+CLANG ?= $(if $(wildcard /opt/homebrew/opt/llvm/bin/clang),/opt/homebrew/opt/llvm/bin/clang,clang)
+LLD ?= $(if $(wildcard /opt/homebrew/opt/lld/bin/ld.lld),/opt/homebrew/opt/lld/bin/ld.lld,ld.lld)
+RVARCH := --target=riscv32-unknown-elf -march=rv32im_zicsr_zifencei -mabi=ilp32
+RVCFLAGS := $(RVARCH) -O2 -ffreestanding -fno-builtin -nostdlib -fno-pic -Wall -Wextra -Ihw/rv32/runtime -Ifw
+
+# soft-float: compiler-rt's builtins, fetched at a pinned commit (LLVM 23.1.2)
+# and compiled for rv32im; never committed
+TP := build/third_party
+CRT_URL := https://github.com/llvm/llvm-project
+CRT_SHA := 85ac560262434c9ccfc0c183ec22d4138ed647fb
+CRT_DIR := $(TP)/llvm/compiler-rt/lib/builtins
+# exactly the builtins the firmware's double arithmetic calls (the 64-bit
+# integer division ones are in hw/rv32/runtime/rt.c already)
+CRT_FUNCS := adddf3 subdf3 muldf3 divdf3 comparedf2 fixdfsi fixdfdi floatsidf floatunsidf floatdidf \
+             floatundidf fixunsdfdi fixunsdfsi clzsi2 clzdi2 fp_mode
+CRT_OBJ := $(addprefix build/crt/,$(addsuffix .o,$(CRT_FUNCS)))
+
+$(TP)/llvm/.stamp:
+	rm -rf $(TP)/llvm && mkdir -p $(TP)/llvm
+	cd $(TP)/llvm && git init -q && git remote add origin $(CRT_URL) \
+	  && git config core.sparseCheckout true \
+	  && git sparse-checkout set --no-cone compiler-rt/lib/builtins/ compiler-rt/LICENSE.TXT \
+	  && git fetch -q --depth 1 --filter=blob:none origin $(CRT_SHA) && git checkout -q FETCH_HEAD
+	@touch $@
+
+build/crt/%.o: $(TP)/llvm/.stamp
+	@mkdir -p build/crt
+	$(CLANG) $(RVARCH) -O2 -ffreestanding -nostdlib -fno-pic -w -I$(CRT_DIR) -c -o $@ $(CRT_DIR)/$*.c
+
+FW_SRC := fw/main.c fw/gnss.c fw/fmath.c
+FW_HDR := fw/accel.h fw/blob.h fw/fmath.h fw/gnss.h
+FW_OBJ := build/fw/crt0.o build/fw/rt.o build/fw/main.o build/fw/gnss.o build/fw/fmath.o
+
+build/fw/crt0.o: hw/rv32/runtime/crt0.S
+	@mkdir -p build/fw
+	$(CLANG) $(RVCFLAGS) -c -o $@ $<
+build/fw/rt.o: hw/rv32/runtime/rt.c
+	@mkdir -p build/fw
+	$(CLANG) $(RVCFLAGS) -Wno-unused-parameter -c -o $@ $<
+build/fw/%.o: fw/%.c $(FW_HDR)
+	@mkdir -p build/fw
+	$(CLANG) $(RVCFLAGS) -c -o $@ $<
+
+build/fw/fw.elf: $(FW_OBJ) $(CRT_OBJ) hw/rv32/runtime/link.ld
+	$(LLD) -T hw/rv32/runtime/link.ld --gc-sections -o $@ $(FW_OBJ) $(CRT_OBJ)
+
+.PHONY: fw
+fw: build/fw/fw.elf
+
+# ---------------------------------------------------------------------- SoC
+RV32_RTL := $(addprefix hw/rv32/rtl/,decoder.sv alu.sv regfile.sv lsu_align.sv csr_file.sv bpred.sv \
+            divider.sv mem_arbiter.sv icache.sv dcache.sv core_pipe.sv)
+SOC_RTL := $(RV32_RTL) $(ACCEL_RTL) hw/soc/soc.sv
+SOC_SIM_RTL := $(SOC_RTL) hw/rv32/sim/mem_model.sv hw/soc/soc_sim.sv
+ELF2HEX = python3 tools/elf2hex.py build/fw/fw.elf -o $(1)/ram.hex --data 0x80080000=$(1)/blob.hex \
+          --data 0x800a0000=$(1)/samples.hex
+
+build/soc_sim: $(SOC_SIM_RTL) hw/rv32/rtl/rv_defs.svh hw/sim/soc_main.cpp
+	rm -rf build/vm_soc
+	mkdir -p build/vm_soc
+	$(VERILATOR) $(VFLAGS) -Ihw/rv32/rtl -Mdir build/vm_soc --top-module soc_sim $(SOC_SIM_RTL)
+	$(call VCXX,vm_soc) hw/sim/soc_main.cpp -o $@ -lpthread
+
+.PHONY: soc-test soc-real
+# CI: a synthetic one-bit snapshot through the whole SoC, checked against the host
+soc-test: build build/soc_sim build/fw/fw.elf
+	$(BIN) soc-prep --out build/soc/synth --synthetic 1
+	$(call ELF2HEX,build/soc/synth)
+	./build/soc_sim +program=build/soc/synth/ram.hex > build/soc/synth/log.txt
+	$(BIN) soc-check --dir build/soc/synth --log build/soc/synth/log.txt --json build/soc/synth/check.json

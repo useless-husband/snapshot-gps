@@ -18,6 +18,7 @@ pub mod capture;
 pub mod corr;
 pub mod ctn;
 pub mod experiment;
+pub mod soc;
 
 use crate::coords::Vec3;
 use crate::ephem::Ephemeris;
