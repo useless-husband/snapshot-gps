@@ -16,7 +16,17 @@ REF := 41.2748011,1.9875382
 REAL_ARGS := --input $(REC) --format i16iq --fs 4e6 --doppler-span 15000 \
 	--truth $(REF) --ref-nav data/brdc0940.13n --ref-sp3 data/igs17344.sp3 --threads $(JOBS)
 
-.PHONY: all build test lint fmt data synth real demo bench mutants page clean
+.PHONY: all build test lint fmt data synth real demo bench mutants page clean snap calibrate sweep
+
+# ------------------------------------------------------------ snapshot receiver
+NAV := data/brdc0940.13n
+# Barcelona city centre: the coarse prior of the demo, 19.6 km from the antenna
+PRIOR := 41.3874,2.1686
+# front-end frequency error measured by `make calibrate`
+FE_OFFSET := 8275
+# receiver clock at the first sample of the recording, rounded down to a second
+T0 := 368603
+SNAP_ARGS := --input $(REC) --nav $(NAV) --prior $(PRIOR) --truth 41.274835,1.987697
 
 all: build
 
@@ -62,6 +72,19 @@ $(VENV)/.ok: requirements.txt
 page: $(VENV)/.ok
 	$(VPY) tools/plots.py --real out/real --real-iono out/real-iono --synth out/synth \
 		--figures docs/figures --html docs/results.html
+
+# one 12 ms one-bit snapshot, 10 s into the recording -> a position
+snap: build data
+	$(BIN) fix $(SNAP_ARGS) --start 10 --time $$(($(T0) + 10)) --ms 12 --one-bit --fe-offset $(FE_OFFSET)
+
+calibrate: build data
+	$(BIN) calibrate --input $(REC) --nav $(NAV) --prior $(PRIOR) --time $(T0) --start 0.5
+
+# the experiment: 197 snapshots x 31 settings, compared with the full receiver
+out/real/fixes.csv:
+	$(MAKE) real
+sweep: build data out/real/fixes.csv
+	$(BIN) sweep --input $(REC) --nav $(NAV) --reference out/real/fixes.csv --out out/snap --threads $(JOBS)
 
 demo: synth real page
 	@echo "open docs/results.html"
