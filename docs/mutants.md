@@ -22,7 +22,7 @@ real-recording tests are skipped, so the result reflects what CI runs.
 | 12 | rust | `src/track.rs` | no carrier aiding of the code loop | killed | `complex_baseband_int8`, `real_if_int8` |
 | 13 | rust | `src/receiver.rs` | subframe start placed 1 ms late (bit-to-code-epoch alignment) | killed | `complex_baseband_int8`, `real_if_int8` |
 | 14 | rust | `src/acq.rs` | detection threshold from the wrong number of degrees of freedom | killed | `acquisition_accuracy_across_cn0`, `false_alarm_rate_is_within_design` |
-| 15 | rust | `src/coords.rs` | ellipsoidal height formula missing the e^2 N sin(lat) term | killed | `coords::tests::epsg_guidance_note_7_2_example`, `coords::tests::enu_and_azimuth`, `coords::tests::equator_and_pole` |
+| 15 | rust | `src/coords.rs` | ellipsoidal height formula missing the e^2 N sin(lat) term | killed | `coords::tests::equator_and_pole`, `coords::tests::epsg_guidance_note_7_2_example`, `coords::tests::enu_and_azimuth` |
 | 16 | rust | `src/atmos.rs` | Klobuchar peak at 12:00 instead of 14:00 local time | killed | `atmos::tests::klobuchar_peaks_at_1400_local_time` |
 | 17 | rust | `src/atmos.rs` | dry troposphere not mapped to the elevation | killed | `atmos::tests::tropo_zenith_is_about_2_4_m_at_sea_level` |
 | 18 | rust | `src/io.rs` | 16-bit samples read big-endian | killed | `io::tests::round_trip_every_format` |
