@@ -43,26 +43,25 @@ static double wrap_week(double dt)
     return dt;
 }
 
-/* Ephemeris::position */
-void sat_position(const struct eph *e, double t, vec3 *pos, double *ecc_anomaly)
+/* Ephemeris::position_velocity (the velocity only when vel is not null) */
+void sat_position(const struct eph *e, double t, vec3 *pos, vec3 *vel, double *ecc_anomaly)
 {
     double a = e->sqrt_a * e->sqrt_a;
     double n0 = f_sqrt(MU / (a * a * a));
     double tk = wrap_week(t - e->toe);
     double n = n0 + e->dn;
     double mk = e->m0 + n * tk;
-    double ek = mk;
+    double ek = mk, se, ce;
     for (int i = 0; i < 30; i++) {
-        double next = mk + e->e * f_sin(ek);
-        if (f_fabs(next - ek) < 1e-14) {
-            ek = next;
+        f_sincos(ek, &se, &ce);
+        double d = (ek - e->e * se - mk) / (1.0 - e->e * ce);
+        ek -= d;
+        if (f_fabs(d) < 1e-14)
             break;
-        }
-        ek = next;
     }
-    double se, ce;
     f_sincos(ek, &se, &ce);
-    double nu = f_atan2(f_sqrt(1.0 - e->e * e->e) * se, ce - e->e);
+    double sq = f_sqrt(1.0 - e->e * e->e);
+    double nu = f_atan2(sq * se, ce - e->e);
     double phi = nu + e->omega;
     double s2, c2;
     f_sincos(2.0 * phi, &s2, &c2);
@@ -83,6 +82,20 @@ void sat_position(const struct eph *e, double t, vec3 *pos, double *ecc_anomaly)
     pos->v[1] = xp * so + yp * ci * co;
     pos->v[2] = yp * si;
     *ecc_anomaly = ek;
+    if (vel) {
+        double one_e = 1.0 - e->e * ce;
+        double ek_dot = n / one_e;
+        double nu_dot = ek_dot * sq / one_e;
+        double u_dot = nu_dot * (1.0 + 2.0 * (e->cus * c2 - e->cuc * s2));
+        double r_dot = a * e->e * se * ek_dot + 2.0 * nu_dot * (e->crs * c2 - e->crc * s2);
+        double i_dot = e->idot + 2.0 * nu_dot * (e->cis * c2 - e->cic * s2);
+        double om_dot = e->omega_dot - OMEGA_E;
+        double xp_dot = r_dot * cu - r * u_dot * su;
+        double yp_dot = r_dot * su + r * u_dot * cu;
+        vel->v[0] = xp_dot * co - yp_dot * ci * so + yp * si * so * i_dot - pos->v[1] * om_dot;
+        vel->v[1] = xp_dot * so + yp_dot * ci * co - yp * si * co * i_dot + pos->v[0] * om_dot;
+        vel->v[2] = yp_dot * si + yp * ci * i_dot;
+    }
 }
 
 /* pvt::earth_rotation */
@@ -179,11 +192,15 @@ static double tropo_simple(double el)
 void sat_geom(const struct eph *e, const struct rx_frame *rx, double t, const struct ctn_cfg *cfg,
               struct sat_geom *g)
 {
+    const double tau0 = 0.075;
     ctn_sat_geom_calls++;
-    vec3 p = rx->p, sat = {{0, 0, 0}}, pos;
-    double tau = 0.075, ecc = 0.0;
+    vec3 p = rx->p, sat = {{0, 0, 0}}, st, vel;
+    double ecc;
+    sat_position(e, t - tau0, &st, &vel, &ecc);
+    double tau = tau0;
     for (int i = 0; i < 3; i++) {
-        sat_position(e, t - tau, &pos, &ecc);
+        double dtau = tau - tau0;
+        vec3 pos = {{st.v[0] - vel.v[0] * dtau, st.v[1] - vel.v[1] * dtau, st.v[2] - vel.v[2] * dtau}};
         sat = earth_rotation(pos, tau);
         tau = norm(sub(sat, p)) / C_LIGHT;
     }
@@ -205,15 +222,10 @@ void sat_geom(const struct eph *e, const struct rx_frame *rx, double t, const st
     double t_tx = t - (range + atm) / C_LIGHT;
     double dtc = wrap_week(t_tx - e->toc);
     double clk = e->af0 + e->af1 * dtc + e->af2 * dtc * dtc + F_REL * e->e * e->sqrt_a * f_sin(ecc) - e->tgd;
-    vec3 a, b;
-    double dummy;
-    sat_position(e, t_tx - 0.5, &a, &dummy);
-    sat_position(e, t_tx + 0.5, &b, &dummy);
-    vec3 v = sub(b, a);
     g->t_sv = t_tx + clk;
     g->los = los;
     g->range = range;
-    g->range_rate = v.v[0] * los.v[0] + v.v[1] * los.v[1] + v.v[2] * los.v[2];
+    g->range_rate = vel.v[0] * los.v[0] + vel.v[1] * los.v[1] + vel.v[2] * los.v[2];
     g->atm = atm;
     g->clk = clk;
     g->el = el;

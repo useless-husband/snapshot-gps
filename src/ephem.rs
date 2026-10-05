@@ -91,6 +91,59 @@ impl Ephemeris {
         }
     }
 
+    /// Position and ECEF velocity at GPS time `t`, for the snapshot solver
+    /// (and, line by line, the firmware in fw/gnss.c). Kepler's equation is
+    /// solved by Newton's method (3-4 steps to a 1e-14 rad change) and the
+    /// velocity is the time derivative of the IS-GPS-200 orbit equations.
+    pub fn position_velocity(&self, t: f64) -> (SatState, Vec3) {
+        let a = self.sqrt_a * self.sqrt_a;
+        let n0 = (MU / (a * a * a)).sqrt();
+        let tk = wrap_week(t - self.toe);
+        let n = n0 + self.dn;
+        let mk = self.m0 + n * tk;
+        let mut ek = mk;
+        for _ in 0..30 {
+            let (se, ce) = ek.sin_cos();
+            let d = (ek - self.e * se - mk) / (1.0 - self.e * ce);
+            ek -= d;
+            if d.abs() < 1e-14 {
+                break;
+            }
+        }
+        let (se, ce) = ek.sin_cos();
+        let sq = (1.0 - self.e * self.e).sqrt();
+        let nu = (sq * se).atan2(ce - self.e);
+        let phi = nu + self.omega;
+        let (s2, c2) = (2.0 * phi).sin_cos();
+        let du = self.cus * s2 + self.cuc * c2;
+        let dr = self.crs * s2 + self.crc * c2;
+        let di = self.cis * s2 + self.cic * c2;
+        let u = phi + du;
+        let r = a * (1.0 - self.e * ce) + dr;
+        let i = self.i0 + di + self.idot * tk;
+        let (su, cu) = u.sin_cos();
+        let (xp, yp) = (r * cu, r * su);
+        let om = self.omega0 + (self.omega_dot - OMEGA_E) * tk - OMEGA_E * self.toe;
+        let (so, co) = om.sin_cos();
+        let (si, ci) = i.sin_cos();
+        let pos = [xp * co - yp * ci * so, xp * so + yp * ci * co, yp * si];
+        let one_e = 1.0 - self.e * ce;
+        let ek_dot = n / one_e;
+        let nu_dot = ek_dot * sq / one_e;
+        let u_dot = nu_dot * (1.0 + 2.0 * (self.cus * c2 - self.cuc * s2));
+        let r_dot = a * self.e * se * ek_dot + 2.0 * nu_dot * (self.crs * c2 - self.crc * s2);
+        let i_dot = self.idot + 2.0 * nu_dot * (self.cis * c2 - self.cic * s2);
+        let om_dot = self.omega_dot - OMEGA_E;
+        let xp_dot = r_dot * cu - r * u_dot * su;
+        let yp_dot = r_dot * su + r * u_dot * cu;
+        let vel = [
+            xp_dot * co - yp_dot * ci * so + yp * si * so * i_dot - pos[1] * om_dot,
+            xp_dot * so + yp_dot * ci * co - yp * si * co * i_dot + pos[0] * om_dot,
+            yp_dot * si + yp * ci * i_dot,
+        ];
+        (SatState { pos, ecc_anomaly: ek }, vel)
+    }
+
     /// Satellite clock offset for an L1 C/A user, s: the polynomial, the
     /// relativistic eccentricity term and minus T_GD (IS-GPS-200 20.3.3.3.3.2).
     /// `t` is GPS time of transmission.
@@ -162,6 +215,21 @@ pub(crate) use tests::sample_eph;
 mod tests {
     use super::*;
     use crate::coords::norm;
+
+    #[test]
+    fn position_velocity_matches_position_and_its_derivative() {
+        let e = sample_eph();
+        for k in 0..50 {
+            let t = e.toe - 7000.0 + 280.0 * k as f64;
+            let (st, v) = e.position_velocity(t);
+            let p = e.position(t).pos;
+            assert!(norm(crate::coords::sub(st.pos, p)) < 1e-6, "t {t}");
+            let h = 1e-3;
+            let d = crate::coords::sub(e.position(t + h).pos, e.position(t - h).pos);
+            let fd = [d[0] / (2.0 * h), d[1] / (2.0 * h), d[2] / (2.0 * h)];
+            assert!(norm(crate::coords::sub(v, fd)) < 1e-4, "t {t}: {v:?} vs {fd:?}");
+        }
+    }
 
     pub(crate) fn sample_eph() -> Ephemeris {
         // A plausible GPS orbit (values in the range of a real broadcast set).

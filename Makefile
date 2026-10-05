@@ -192,8 +192,24 @@ build/fw/%.o: fw/%.c $(FW_HDR)
 build/fw/fw.elf: $(FW_OBJ) $(CRT_OBJ) hw/rv32/runtime/link.ld
 	$(LLD) -T hw/rv32/runtime/link.ld --gc-sections -o $@ $(FW_OBJ) $(CRT_OBJ)
 
-.PHONY: fw
+.PHONY: fw fw-test fw-bench
 fw: build/fw/fw.elf
+
+build/fw/bench.elf: build/fw/crt0.o build/fw/rt.o build/fw/bench.o build/fw/gnss.o build/fw/fmath.o $(CRT_OBJ)
+	$(LLD) -T hw/rv32/runtime/link.ld --gc-sections -o $@ $(filter %.o,$^)
+
+# fw/fmath.c on the host against the C library (no contraction to FMA, so
+# the arithmetic is the same IEEE rounding the soft-float builtins do)
+build/fmath_test: tests/fw/fmath_test.c fw/fmath.c fw/fmath.h
+	@mkdir -p build
+	$(CC) -std=c11 -O2 -ffp-contract=off -Wall -Wextra -o $@ tests/fw/fmath_test.c fw/fmath.c -lm
+fw-test: build/fmath_test
+	./build/fmath_test
+
+# cycle cost of soft-float operations and navigation building blocks
+fw-bench: build/soc_sim build/fw/bench.elf
+	python3 tools/elf2hex.py build/fw/bench.elf -o build/fw/bench.hex
+	./build/soc_sim +program=build/fw/bench.hex
 
 # ---------------------------------------------------------------------- SoC
 RV32_RTL := $(addprefix hw/rv32/rtl/,decoder.sv alu.sv regfile.sv lsu_align.sv csr_file.sv bpred.sv \
@@ -216,3 +232,17 @@ soc-test: build build/soc_sim build/fw/fw.elf
 	$(call ELF2HEX,build/soc/synth)
 	./build/soc_sim +program=build/soc/synth/ram.hex > build/soc/synth/log.txt
 	$(BIN) soc-check --dir build/soc/synth --log build/soc/synth/log.txt --json build/soc/synth/check.json
+
+# five real 12 ms one-bit snapshots through the SoC (needs `make data`);
+# each is checked against the host and its fix against the full receiver
+SOC_STARTS := 5 23.5 47 71 96.5
+soc-real: build build/soc_sim build/fw/fw.elf data
+	@mkdir -p out/soc
+	@for s in $(SOC_STARTS); do \
+	  d=build/soc/real_$$s; \
+	  $(BIN) soc-prep --out $$d $(SNAP_ARGS) --start $$s --time $(T0) --ms 12 --fe-offset $(FE_OFFSET) \
+	    --truth 41.274835,1.987697,72.4 || exit 1; \
+	  $(call ELF2HEX,$$d) > /dev/null || exit 1; \
+	  ./build/soc_sim +program=$$d/ram.hex > $$d/log.txt || exit 1; \
+	  $(BIN) soc-check --dir $$d --log $$d/log.txt --json out/soc/real_$$s.json || exit 1; \
+	done

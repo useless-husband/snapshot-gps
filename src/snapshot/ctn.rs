@@ -145,20 +145,28 @@ impl RxFrame {
     }
 }
 
-/// Satellite geometry seen from `rx` at GPS time `t`: light time by three
-/// fixed-point steps with the Sagnac rotation, azimuth and elevation in the
-/// receiver's local frame, the satellite clock (with the relativistic term
-/// from the last orbit evaluation's eccentric anomaly) and the range rate
-/// from a 1 s central difference of the orbit.
+/// Satellite geometry seen from `rx` at GPS time `t`. The orbit is
+/// evaluated once, 75 ms before `t`, with its velocity; the light time is
+/// then found by three fixed-point steps that move the satellite linearly
+/// along that velocity (the flight time lies within 10 ms of 75 ms, so the
+/// neglected acceleration term is under 0.1 mm) and rotate it for the Earth's
+/// rotation during the flight. Azimuth and elevation are taken in the
+/// receiver's local frame; the satellite clock uses the eccentric anomaly of
+/// the same orbit evaluation; the range rate is velocity . line of sight.
 pub fn sat_geom(eph: &Ephemeris, rx: &RxFrame, t: f64, cfg: &CtnConfig) -> SatGeom {
+    const TAU0: f64 = 0.075;
     let p = rx.p;
-    let mut tau = 0.075;
+    let (st, vel) = eph.position_velocity(t - TAU0);
+    let mut tau = TAU0;
     let mut sat = [0.0; 3];
-    let mut ecc = 0.0;
     for _ in 0..3 {
-        let st = eph.position(t - tau);
-        ecc = st.ecc_anomaly;
-        sat = earth_rotation(st.pos, tau);
+        let dtau = tau - TAU0;
+        let pos = [
+            st.pos[0] - vel[0] * dtau,
+            st.pos[1] - vel[1] * dtau,
+            st.pos[2] - vel[2] * dtau,
+        ];
+        sat = earth_rotation(pos, tau);
         tau = norm(sub(sat, p)) / C;
     }
     let d = sub(sat, p);
@@ -182,12 +190,9 @@ pub fn sat_geom(eph: &Ephemeris, rx: &RxFrame, t: f64, cfg: &CtnConfig) -> SatGe
     }
     let t_tx = t - (range + atm) / C;
     let dtc = wrap_week(t_tx - eph.toc);
-    let clk = eph.af0 + eph.af1 * dtc + eph.af2 * dtc * dtc + F_REL * eph.e * eph.sqrt_a * ecc.sin() - eph.tgd;
-    // ECEF velocity by a central difference (includes the frame rotation)
-    let a = eph.position(t_tx - 0.5).pos;
-    let b = eph.position(t_tx + 0.5).pos;
-    let v = sub(b, a);
-    let range_rate = v[0] * los[0] + v[1] * los[1] + v[2] * los[2];
+    let clk =
+        eph.af0 + eph.af1 * dtc + eph.af2 * dtc * dtc + F_REL * eph.e * eph.sqrt_a * st.ecc_anomaly.sin() - eph.tgd;
+    let range_rate = vel[0] * los[0] + vel[1] * los[1] + vel[2] * los[2];
     SatGeom {
         t_sv: t_tx + clk,
         los,

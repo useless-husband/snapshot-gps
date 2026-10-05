@@ -71,14 +71,16 @@ double f_sqrt(double x)
     if (x < 0.0)
         return (x - x) / (x - x);      /* nan */
     dbits b = {x};
-    int e = (int)((b.u >> 52) & 0x7ff) - 1023;
-    if (e > 1023)
+    if ((b.u >> 52) >= 0x7ff)
         return x;                      /* inf */
-    /* start within a factor of 2 of the root: 2^floor(e/2) */
+    if ((b.u >> 52) == 0)
+        return 0x1p-54 * f_sqrt(x * 0x1p108); /* subnormal: scale into range */
+    /* halving the exponent bits gives the root within 6.1 % ... */
     dbits g;
-    g.u = (uint64_t)((e >> 1) + 1023) << 52;
+    g.u = (b.u >> 1) + 0x1ff8000000000000ull;
     double y = g.d;
-    for (int i = 0; i < 7; i++)        /* Newton: error 0.42 -> 0.09 -> 4e-3 -> ... -> 1e-22 */
+    /* ... and four Newton steps take that to 0.0019, 1.6e-6, 1.3e-12, 1e-24 */
+    for (int i = 0; i < 4; i++)
         y = 0.5 * (y + x / y);
     return y;
 }
@@ -122,12 +124,20 @@ static double kcos(double r)
     return 1.0 - z * (0.5 - z * p);
 }
 
-void f_sincos(double x, double *s, double *c)
+/* x = k pi/2 + r with |r| <= pi/4; returns k mod 4 */
+static int reduce(double x, double *r)
 {
     double k = f_round(x * TWO_OVER_PI);
-    double r = ((x - k * P1) - k * P2) - k * P3;
+    *r = ((x - k * P1) - k * P2) - k * P3;
+    return (int)((int64_t)k & 3);
+}
+
+void f_sincos(double x, double *s, double *c)
+{
+    double r;
+    int q = reduce(x, &r);
     double sr = ksin(r), cr = kcos(r);
-    switch ((int64_t)k & 3) {
+    switch (q) {
     case 0: *s = sr; *c = cr; break;
     case 1: *s = cr; *c = -sr; break;
     case 2: *s = -sr; *c = -cr; break;
@@ -137,16 +147,24 @@ void f_sincos(double x, double *s, double *c)
 
 double f_sin(double x)
 {
-    double s, c;
-    f_sincos(x, &s, &c);
-    return s;
+    double r;
+    switch (reduce(x, &r)) {
+    case 0: return ksin(r);
+    case 1: return kcos(r);
+    case 2: return -ksin(r);
+    default: return -kcos(r);
+    }
 }
 
 double f_cos(double x)
 {
-    double s, c;
-    f_sincos(x, &s, &c);
-    return c;
+    double r;
+    switch (reduce(x, &r)) {
+    case 0: return kcos(r);
+    case 1: return -ksin(r);
+    case 2: return -kcos(r);
+    default: return ksin(r);
+    }
 }
 
 static const double PI = 0x1.921fb54442d18p+1;
@@ -162,10 +180,13 @@ static double katan(double x)
         x = 1.0 / x;
     x = x / (1.0 + f_sqrt(1.0 + x * x));
     x = x / (1.0 + f_sqrt(1.0 + x * x));
+    static const double inv_odd[15] = {1.0,        1.0 / 3.0,  1.0 / 5.0,  1.0 / 7.0,  1.0 / 9.0,
+                                       1.0 / 11.0, 1.0 / 13.0, 1.0 / 15.0, 1.0 / 17.0, 1.0 / 19.0,
+                                       1.0 / 21.0, 1.0 / 23.0, 1.0 / 25.0, 1.0 / 27.0, 1.0 / 29.0};
     double z = x * x;
-    double p = 1.0 / 29.0;
-    for (int n = 27; n >= 1; n -= 2)
-        p = 1.0 / (double)n - z * p;
+    double p = inv_odd[14];
+    for (int n = 13; n >= 0; n--)
+        p = inv_odd[n] - z * p;
     double r = 4.0 * x * p;
     return inv ? PI_2 - r : r;
 }

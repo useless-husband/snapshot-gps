@@ -1,8 +1,8 @@
-/* Navigation code of the firmware: a port of src/ephem.rs (orbit),
- * src/coords.rs, src/atmos.rs (Klobuchar) and src/snapshot/ctn.rs
- * (coarse-time navigation).  Same formulas, same iteration counts, same
- * order of decisions, so the host and the firmware agree to well under a
- * millimetre (checked by `make soc-test`). */
+/* Navigation code of the firmware: a port of src/ephem.rs
+ * (position_velocity), src/coords.rs, src/atmos.rs (Klobuchar) and
+ * src/snapshot/ctn.rs (coarse-time navigation).  Same formulas, iteration
+ * counts and order of decisions, so the host and the firmware agree to well
+ * under a millimetre (checked by `make soc-test`). */
 #ifndef GNSS_H
 #define GNSS_H
 
@@ -52,7 +52,7 @@ struct ctn_fix {
     int dropped[2], n_dropped;
 };
 
-void sat_position(const struct eph *e, double t, vec3 *pos, double *ecc_anomaly);
+void sat_position(const struct eph *e, double t, vec3 *pos, vec3 *vel, double *ecc_anomaly);
 geodetic ecef_to_geodetic(vec3 r);
 void rx_frame_init(struct rx_frame *f, vec3 p);
 void sat_geom(const struct eph *e, const struct rx_frame *rx, double t, const struct ctn_cfg *cfg,
