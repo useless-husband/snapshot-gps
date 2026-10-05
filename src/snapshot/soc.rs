@@ -19,8 +19,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 /// RAM addresses the firmware expects (fw/main.c).
-pub const BLOB_ADDR: u32 = 0x8008_0000;
-pub const SAMPLES_ADDR: u32 = 0x800a_0000;
+pub const BLOB_ADDR: u32 = 0x8001_0000;
+pub const SAMPLES_ADDR: u32 = 0x8001_4000;
 
 /// FNV-1a over the little-endian bytes of the powers (as the firmware does).
 pub fn fnv1a(words: &[u32]) -> u32 {

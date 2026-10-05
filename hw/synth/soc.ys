@@ -1,0 +1,6 @@
+# Yosys synthesis of the whole SoC (core + accelerator + 128 KiB RAM) for the
+# Spartan-7 XC7S50.  Run from the repository root: make synth
+read_verilog -defer -sv -Ihw/rv32/rtl hw/rv32/rtl/decoder.sv hw/rv32/rtl/alu.sv hw/rv32/rtl/regfile.sv hw/rv32/rtl/lsu_align.sv hw/rv32/rtl/csr_file.sv hw/rv32/rtl/bpred.sv hw/rv32/rtl/divider.sv hw/rv32/rtl/mem_arbiter.sv hw/rv32/rtl/icache.sv hw/rv32/rtl/dcache.sv hw/rv32/rtl/core_pipe.sv hw/accel/ca_gen.sv hw/accel/snap_corr.sv hw/soc/soc.sv hw/soc/soc_fpga.sv
+synth_xilinx -family xc7 -top soc_fpga
+tee -q -o build/synth/soc/stat.txt stat -tech xilinx
+tee -q -o build/synth/soc/utilization.json stat -json

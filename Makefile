@@ -189,14 +189,14 @@ build/fw/%.o: fw/%.c $(FW_HDR)
 	@mkdir -p build/fw
 	$(CLANG) $(RVCFLAGS) -c -o $@ $<
 
-build/fw/fw.elf: $(FW_OBJ) $(CRT_OBJ) hw/rv32/runtime/link.ld
-	$(LLD) -T hw/rv32/runtime/link.ld --gc-sections -o $@ $(FW_OBJ) $(CRT_OBJ)
+build/fw/fw.elf: $(FW_OBJ) $(CRT_OBJ) fw/link.ld
+	$(LLD) -T fw/link.ld --gc-sections -o $@ $(FW_OBJ) $(CRT_OBJ)
 
 .PHONY: fw fw-test fw-bench
 fw: build/fw/fw.elf
 
 build/fw/bench.elf: build/fw/crt0.o build/fw/rt.o build/fw/bench.o build/fw/gnss.o build/fw/fmath.o $(CRT_OBJ)
-	$(LLD) -T hw/rv32/runtime/link.ld --gc-sections -o $@ $(filter %.o,$^)
+	$(LLD) -T fw/link.ld --gc-sections -o $@ $(filter %.o,$^)
 
 # fw/fmath.c on the host against the C library (no contraction to FMA, so
 # the arithmetic is the same IEEE rounding the soft-float builtins do)
@@ -216,8 +216,8 @@ RV32_RTL := $(addprefix hw/rv32/rtl/,decoder.sv alu.sv regfile.sv lsu_align.sv c
             divider.sv mem_arbiter.sv icache.sv dcache.sv core_pipe.sv)
 SOC_RTL := $(RV32_RTL) $(ACCEL_RTL) hw/soc/soc.sv
 SOC_SIM_RTL := $(SOC_RTL) hw/rv32/sim/mem_model.sv hw/soc/soc_sim.sv
-ELF2HEX = python3 tools/elf2hex.py build/fw/fw.elf -o $(1)/ram.hex --data 0x80080000=$(1)/blob.hex \
-          --data 0x800a0000=$(1)/samples.hex
+ELF2HEX = python3 tools/elf2hex.py build/fw/fw.elf -o $(1)/ram.hex --data 0x80010000=$(1)/blob.hex \
+          --data 0x80014000=$(1)/samples.hex
 
 build/soc_sim: $(SOC_SIM_RTL) hw/rv32/rtl/rv_defs.svh hw/sim/soc_main.cpp
 	rm -rf build/vm_soc
@@ -246,3 +246,12 @@ soc-real: build build/soc_sim build/fw/fw.elf data
 	  ./build/soc_sim +program=$$d/ram.hex > $$d/log.txt || exit 1; \
 	  $(BIN) soc-check --dir $$d --log $$d/log.txt --json out/soc/real_$$s.json || exit 1; \
 	done
+
+# ---------------------------------------------------------------- synthesis
+.PHONY: synth
+synth:
+	mkdir -p build/synth/accel build/synth/soc
+	yosys -q -l build/synth/accel/yosys.log hw/synth/accel.ys
+	yosys -q -l build/synth/soc/yosys.log hw/synth/soc.ys
+	python3 tools/synth_report.py > hw/synth/report.md
+	@cat hw/synth/report.md

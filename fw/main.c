@@ -21,8 +21,8 @@
 #include "gnss.h"
 #include "rt.h"
 
-#define BLOB_ADDR 0x80080000u
-#define SAMPLES_ADDR 0x800a0000u
+#define BLOB_ADDR 0x80010000u
+#define SAMPLES_ADDR 0x80014000u
 #define C_LIGHT 299792458.0
 #define F_L1 1575.42e6
 
