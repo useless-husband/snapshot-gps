@@ -7,7 +7,8 @@
 // boot loader, neither of which is part of this project).
 module soc_fpga #(
     parameter int LANES = 200,
-    parameter int RAM_LINES = 8192            // 8192 x 16 bytes = 128 KiB
+    parameter int RAM_LINES = 8192,           // 8192 x 16 bytes = 128 KiB
+    parameter bit FPU = 1'b0                  // 1: the core with its floating-point unit
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -22,7 +23,7 @@ module soc_fpga #(
     logic [127:0] ram_wdata, ram_rdata;
     logic [15:0]  ram_wstrb;
 
-    soc #(.LANES(LANES)) u_soc (
+    soc #(.LANES(LANES), .FPU(FPU)) u_soc (
         .clk(clk), .rst(rst), .ram_req(ram_req), .ram_we(ram_we), .ram_addr(ram_addr),
         .ram_wdata(ram_wdata), .ram_wstrb(ram_wstrb), .ram_ack(ram_ack), .ram_rdata(ram_rdata),
         .con_we(con_we), .con_data(con_data), .exit_we(exit_we), .exit_data(exit_data));

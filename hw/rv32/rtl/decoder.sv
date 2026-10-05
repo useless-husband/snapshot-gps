@@ -1,10 +1,15 @@
-// Instruction decoder for RV32IM + Zicsr + Zifencei (machine mode).
-// Purely combinational; shared by both cores.  An illegal encoding clears
-// every side-effect output (no register write, no memory access) and sets
-// `illegal`.  Whether a CSR number exists is decided by csr_file, not here.
+// Instruction decoder for RV32IM + Zicsr + Zifencei (machine mode), plus F
+// and D when FPU = 1 (with FPU = 0 their opcodes are illegal as before).  Purely combinational; shared by both cores.  An
+// illegal encoding clears every side-effect output (no register write, no
+// memory access) and sets `illegal`.  Whether a CSR number exists is decided
+// by csr_file, not here.  Two F/D checks depend on CSR state and are made in
+// EX instead: mstatus.FS must be on, and a dynamic rounding mode (funct3 =
+// 111) needs a valid frm.
 `include "rv_defs.svh"
 
-module decoder (
+module decoder #(
+    parameter bit FPU = 1'b0
+) (
     input  logic [31:0] insn,
     output logic [3:0]  alu_op,
     output logic [1:0]  a_sel,
@@ -31,11 +36,25 @@ module decoder (
     output logic        is_ebreak,
     output logic        is_mret,
     output logic        is_fencei,
-    output logic        illegal
+    output logic        illegal,
+    // F and D (all zero when FPU = 0)
+    output logic [4:0]  rs3,
+    output logic        is_fp,      // any F/D instruction, including FLW/FLD/FSW/FSD
+    output logic        fp_unit,    // executes in the FPU
+    output logic [4:0]  fp_op,      // FOP_*
+    output logic        fp_dbl,     // double format (for FLD/FSD: an 8-byte access)
+    output logic        fp_rm_dyn,  // rounding mode comes from frm
+    output logic        uses_frs1,
+    output logic        uses_frs2,
+    output logic        uses_frs3,
+    output logic        frd_we      // writes floating-point register rd
 );
     logic [6:0] opcode, funct7;
     logic [31:0] imm_i, imm_s, imm_b, imm_u, imm_j;
     logic writes, legal;
+    logic fwrites, rm_used;
+    logic fp_hit, fp_legal, fp_unit_i, fp_fwrites, fp_frs1, fp_frs2, fp_frs3, fp_rm_used;
+    logic fp_load, fp_store, fp_xrs1, fp_xwrites;
 
     assign opcode = insn[6:0];
     assign funct3 = insn[14:12];
@@ -43,6 +62,32 @@ module decoder (
     assign rd     = insn[11:7];
     assign rs1    = insn[19:15];
     assign rs2    = insn[24:20];
+    assign rs3    = insn[31:27];
+
+    generate
+        if (FPU) begin : g_fp
+            fp_decoder u_fp (
+                .insn(insn), .hit(fp_hit), .legal(fp_legal), .fp_unit(fp_unit_i), .fp_op(fp_op),
+                .fp_dbl(fp_dbl), .rm_used(fp_rm_used), .fwrites(fp_fwrites), .uses_frs1(fp_frs1),
+                .uses_frs2(fp_frs2), .uses_frs3(fp_frs3), .is_load(fp_load), .is_store(fp_store),
+                .uses_xrs1(fp_xrs1), .xwrites(fp_xwrites));
+        end else begin : g_no_fp
+            assign fp_hit = 1'b0;
+            assign fp_legal = 1'b0;
+            assign fp_unit_i = 1'b0;
+            assign fp_op = 5'd0;
+            assign fp_dbl = 1'b0;
+            assign fp_rm_used = 1'b0;
+            assign fp_fwrites = 1'b0;
+            assign fp_frs1 = 1'b0;
+            assign fp_frs2 = 1'b0;
+            assign fp_frs3 = 1'b0;
+            assign fp_load = 1'b0;
+            assign fp_store = 1'b0;
+            assign fp_xrs1 = 1'b0;
+            assign fp_xwrites = 1'b0;
+        end
+    endgenerate
 
     assign imm_i = {{20{insn[31]}}, insn[31:20]};
     assign imm_s = {{20{insn[31]}}, insn[31:25], insn[11:7]};
@@ -71,6 +116,13 @@ module decoder (
         is_mret = 1'b0;
         is_fencei = 1'b0;
         legal = 1'b0;
+        is_fp = 1'b0;
+        fp_unit = 1'b0;
+        fwrites = 1'b0;
+        uses_frs1 = 1'b0;
+        uses_frs2 = 1'b0;
+        uses_frs3 = 1'b0;
+        rm_used = 1'b0;
 
         case (opcode)
             7'b0110111: begin // LUI
@@ -152,6 +204,25 @@ module decoder (
             default: legal = 1'b0;
         endcase
 
+        // F and D: decoded by fp_decoder (below), which exists only when FPU = 1
+        if (FPU && fp_hit) begin
+            legal = fp_legal;
+            is_fp = 1'b1;
+            fp_unit = fp_unit_i;
+            fwrites = fp_fwrites;
+            uses_frs1 = fp_frs1;
+            uses_frs2 = fp_frs2;
+            uses_frs3 = fp_frs3;
+            rm_used = fp_rm_used;
+            is_load = fp_load;
+            is_store = fp_store;
+            uses_rs1 = fp_xrs1;
+            writes = fp_xwrites;
+            if (fp_store) imm = imm_s;
+            if (fp_load) wb_sel = `WB_MEM;
+            if (fp_xwrites) wb_sel = `WB_FPU;
+        end
+
         if (insn[1:0] != 2'b11)
             legal = 1'b0;
         illegal = !legal;
@@ -161,8 +232,13 @@ module decoder (
             is_load = 1'b0; is_store = 1'b0; is_mdu = 1'b0; is_csr = 1'b0;
             is_ecall = 1'b0; is_ebreak = 1'b0; is_mret = 1'b0; is_fencei = 1'b0;
             uses_rs1 = 1'b0; uses_rs2 = 1'b0;
+            is_fp = 1'b0; fp_unit = 1'b0; fwrites = 1'b0; rm_used = 1'b0;
+            uses_frs1 = 1'b0; uses_frs2 = 1'b0; uses_frs3 = 1'b0;
         end
     end
+
+    assign frd_we = fwrites;
+    assign fp_rm_dyn = rm_used && (funct3 == 3'b111);
 
     assign rd_we = writes && (rd != 5'd0);
     assign is_div = is_mdu && funct3[2];

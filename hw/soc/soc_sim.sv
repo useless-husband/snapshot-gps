@@ -2,7 +2,8 @@
 // model as its 1 MiB RAM (program image from +program=FILE.hex).
 module soc_sim #(
     parameter int MEM_LATENCY = 10,
-    parameter int LANES = 200
+    parameter int LANES = 200,
+    parameter bit FPU = 1'b0
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -16,7 +17,7 @@ module soc_sim #(
     logic [127:0] ram_wdata, ram_rdata;
     logic [15:0]  ram_wstrb;
 
-    soc #(.LANES(LANES)) u_soc (
+    soc #(.LANES(LANES), .FPU(FPU)) u_soc (
         .clk(clk), .rst(rst), .ram_req(ram_req), .ram_we(ram_we), .ram_addr(ram_addr),
         .ram_wdata(ram_wdata), .ram_wstrb(ram_wstrb), .ram_ack(ram_ack), .ram_rdata(ram_rdata),
         .con_we(con_we), .con_data(con_data), .exit_we(exit_we), .exit_data(exit_data));

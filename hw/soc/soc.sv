@@ -1,6 +1,10 @@
 // The snapshot-GPS SoC without its RAM: the rv32-pipeline core (hw/rv32,
 // unmodified), the correlator accelerator and the I/O responder.
 //
+// FPU = 0 builds the core as RV32IM (the firmware then does its double
+// arithmetic with soft-float library calls); FPU = 1 adds the core's
+// floating-point unit (RV32IMFD) for firmware built with hardware double.
+//
 // Address map (bit 31 set = cacheable RAM, served by the RAM port):
 //   0x8000_0000  RAM (the RAM port; 1 MiB in simulation)
 //   0x1000_0000  console: store a byte          (rv32-pipeline platform)
@@ -15,7 +19,8 @@
 // request.
 module soc #(
     parameter int LANES = 200,
-    parameter int SPM = 4000
+    parameter int SPM = 4000,
+    parameter bit FPU = 1'b0
 ) (
     input  logic         clk,
     input  logic         rst,
@@ -38,12 +43,13 @@ module soc #(
     logic [127:0] bus_wdata, bus_rdata;
     logic [15:0]  bus_wstrb;
 
-    core_pipe u_core (
+    core_pipe #(.FPU(FPU)) u_core (
         .clk(clk), .rst(rst), .bus_req(bus_req), .bus_we(bus_we), .bus_addr(bus_addr),
         .bus_wdata(bus_wdata), .bus_wstrb(bus_wstrb), .bus_ack(bus_ack), .bus_rdata(bus_rdata),
         .commit_valid(), .commit_pc(), .commit_insn(), .commit_trap(), .commit_cause(),
         .commit_rd_we(), .commit_rd(), .commit_rd_val(), .commit_mem_we(), .commit_mem_addr(),
-        .commit_mem_wdata(), .commit_mem_wmask(), .perf_events(),
+        .commit_mem_wdata(), .commit_mem_wmask(), .commit_frd_we(), .commit_frd_val(), .commit_fflags(),
+        .commit_mem_dbl(), .commit_mem_wdata_hi(), .perf_events(),
         .dbg_f_pc(), .dbg_f_seq(), .dbg_d_valid(), .dbg_d_seq(), .dbg_d_pc(), .dbg_d_insn(),
         .dbg_e_valid(), .dbg_e_seq(), .dbg_m_valid(), .dbg_m_seq(), .dbg_w_valid(), .dbg_w_seq(),
         .dbg_why());
