@@ -181,9 +181,13 @@ def main():
                 f'rooftop, 2013-04-04, 100 s at 4 MS/s; ephemerides: IGS broadcast file of the day. {int(n)} '
                 f'snapshots per setting, one every {summ["start_step_s"]:g} s.</p>')
     socs = []
-    for f in sorted(glob.glob(os.path.join(a.soc, "real_*.json")), key=lambda p: float(re.findall(r"real_([\d.]+)\.json", p)[0])):
+    # real_<start>.json: soft-float firmware; real_fd_<start>.json: hardware double on the SoC with the FPU
+    runs = [f for f in glob.glob(os.path.join(a.soc, "real_*.json")) if re.search(r"real_[\d.]+\.json$", f)]
+    for f in sorted(runs, key=lambda p: float(re.findall(r"real_([\d.]+)\.json", p)[0])):
         d = json.load(open(f))
         d["start"] = float(re.findall(r"real_([\d.]+)\.json", f)[0])
+        fd = f.replace("real_", "real_fd_")
+        d["fd"] = json.load(open(fd)) if os.path.exists(fd) else None
         socs.append(d)
     kp = [("12 ms one-bit, success", f"{pct(c12):.1f}%"),
           ("median horizontal error", fmt(c12["median_h_m"], 1, " m")),
@@ -276,9 +280,32 @@ def main():
         body.append(f'<p>Where the cycles go (snapshot at {socs[0]["start"]:g} s, {c["total"]/1e6:.1f} M cycles, '
                     f'{c["total"]/50e6:.2f} s at an assumed 50 MHz):</p>')
         body.append(bars(items))
+        if all(s["fd"] for s in socs):
+            n = len(socs)
+            mean = lambda key, ph: sum((s["fd"] if key else s)["cycles"][ph] for s in socs) / n
+            rows = [("visibility prediction", "predict"), ("acquisition (accelerator + reading results)", "acquire"),
+                    ("... of which the accelerator", "accel"), ("coarse-time navigation", "solve"), ("total per fix", "total")]
+            t = [[name, f"{mean(0, ph)/1e6:.2f} M", f"{mean(1, ph)/1e6:.2f} M", f"{mean(0, ph)/mean(1, ph):.2f}x"]
+                 for name, ph in rows]
+            t.append(["time per fix at an assumed 50 MHz", f"{mean(0, 'total')/50e6:.2f} s", f"{mean(1, 'total')/50e6:.2f} s", ""])
+            body.append("<h2>With the core's floating-point unit</h2>")
+            body.append("<p>The same firmware source built with hardware double (RV32IMFD, <code>-mabi=ilp32d</code>) on the SoC "
+                        "whose core has its FPU, against the soft-float build on the RV32IM SoC. Mean of the five snapshots; "
+                        "both builds print the same fix, digit for digit, and "
+                        f'{sum(s["fd"]["jobs_bit_exact"] for s in socs):.0f} of {sum(s["fd"]["jobs"] for s in socs):.0f} '
+                        "accelerator jobs stay bit-exact.</p>")
+            body.append(table(["phase", "soft-float", "hardware double", "speed-up"], t))
     if os.path.exists(a.bench):
         t = [list(m.groups()) for m in re.finditer(r"^(\S.*?)\s{2,}(\d+) cycles$", open(a.bench).read(), re.M)]
-        if t:
+        fdp = a.bench.replace(".txt", "_fd.txt")
+        fd = dict(m.groups() for m in re.finditer(r"^(\S.*?)\s{2,}(\d+) cycles$", open(fdp).read(), re.M)) \
+            if os.path.exists(fdp) else {}
+        if t and fd:
+            body.append("<p>Building blocks on the simulated core, soft-float against the FPU (<code>make fw-bench</code>; "
+                        "the names in brackets are the soft-float library routines):</p>")
+            body.append(table(["operation", "soft-float, cycles", "with the FPU, cycles", "ratio"],
+                              [[x, f"{int(y):,}", f"{int(fd[x]):,}", f"{int(y)/int(fd[x]):.0f}x"] for x, y in t if x in fd]))
+        elif t:
             body.append("<p>Soft-float building blocks on the simulated core (<code>make fw-bench</code>):</p>")
             body.append(table(["operation", "cycles per call"], [[x, f"{int(y):,}"] for x, y in t]))
     try:
@@ -287,7 +314,8 @@ def main():
         X = synth_report.XC7S50
         t = [[name, f'{d["lut"]:,} ({100*d["lut"]/X["lut"]:.0f}%)', f'{d["ff"]:,} ({100*d["ff"]/X["ff"]:.0f}%)',
               f'{d["bram"]:g} ({100*d["bram"]/X["bram"]:.0f}%)', f'{d["dsp"]}'] for name, d in
-             (("accelerator (200 lanes)", acc), ("whole SoC with 128 KiB RAM", soc))]
+             (("accelerator (200 lanes)", acc), ("whole SoC with 128 KiB RAM", soc),
+              ("whole SoC, core with the FPU", synth_report.load("build/synth/soc_fd/utilization.json")("soc_fpga_fd")))]
         body.append("<p>Yosys synthesis for the Spartan-7 XC7S50 (cell counts, no place and route):</p>")
         body.append(table(["block", "LUTs", "flip-flops", "BRAM36", "DSP48"], t))
     except (OSError, KeyError, ValueError):

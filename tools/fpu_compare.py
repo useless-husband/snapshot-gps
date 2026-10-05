@@ -53,7 +53,7 @@ def main():
           + (" (the two firmware builds print the same fix, digit for digit)." if same else "."))
     if not same:
         diff = [k for k in soft if soft[k]["fix_diff_m"] != hard[k]["fix_diff_m"]]
-        print(f"Snapshots where the two builds differ in the printed digits: {diff}")
+        sys.exit(f"the soft-float and hardware-double fixes differ on snapshots {diff}")
 
 
 if __name__ == "__main__":

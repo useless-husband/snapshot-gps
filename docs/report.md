@@ -118,6 +118,8 @@ The rv32-pipeline core (5-stage RV32IM with caches and branch prediction, my ear
 plus the accelerator, an I/O responder and RAM. The firmware (C, clang 23, -O2) loads the samples into the
 accelerator, predicts visible satellites, runs one job per satellite and bin, finds peaks, and solves section
 3.3 in double precision using compiler-rt's soft-float routines and its own sin, cos, atan2 and sqrt.
+Since 0.3.0 the core can also be built with its floating-point unit (rv32-pipeline 0.2.0, parameter `FPU`), and
+the same firmware source compiled for hardware double; section 5.5 measures the difference.
 
 ## 5. Results
 
@@ -183,6 +185,47 @@ cycles; sin 6,850; atan2 14,700; one orbit with velocity 125,000.
 
 Synthesis (Yosys, XC7S50): accelerator 9,554 LUTs, 13,390 flip-flops, 8 BRAM36, 2 DSP48; whole SoC with
 128 KiB RAM 18,882 LUTs (58%), 17,151 flip-flops (26%), 46.5 BRAM36 (62%), 6 DSP48.
+
+### 5.5 With the core's floating-point unit (`make soc-real`, `make fw-bench`)
+
+Section 5.4 leaves 21.8 M cycles, 39% of a fix, in soft-float arithmetic. The follow-up project gave the core
+an FPU (RV32F and RV32D; a multi-cycle unit that holds an instruction in EX for 5 cycles for an add, multiply
+or fused multiply-add and 32 for a double-precision divide or square root). Here the SoC is built with it and
+the firmware with `-march=rv32imfd -mabi=ilp32d -ffp-contract=off`; nothing in the firmware source changes.
+Mean of the same five snapshots, in simulated cycles:
+
+| Phase | soft-float, RV32IM | hardware double, RV32IMFD | speed-up |
+|---|---:|---:|---:|
+| copy samples to the accelerator | 37,052 | 37,019 | 1.00x |
+| visibility prediction | 7,152,108 | 442,097 | 16.18x |
+| acquisition (accelerator jobs + reading results) | 27,112,304 | 26,708,100 | 1.02x |
+| ... of which the accelerator | 23,335,248 | 23,335,248 | 1.00x |
+| coarse-time navigation solve | 21,812,772 | 1,369,448 | 15.93x |
+| total per fix | 56,114,236 | 28,556,664 | 1.97x |
+| time per fix at an assumed 50 MHz | 1.12 s | 0.57 s | |
+
+Building blocks (`make fw-bench`, cycles per call, soft-float -> with the FPU): add 34 -> 7, multiply 89 -> 7,
+divide 169 -> 34, sqrt 3,203 -> 207, sin 6,850 -> 358, atan2 14,723 -> 831, one orbit with velocity
+124,855 -> 6,304, ECEF to geodetic 95,679 -> 5,235.
+
+What the numbers say. The two floating-point phases get 16 times faster, close to what the FPU's own benchmark
+measured (18.8x on double-precision kernels). The CPU's work outside the accelerator falls from 32.8 M to
+5.2 M cycles. The fix as a whole only halves, which is Amdahl's law at work: the accelerator's 23.3 M cycles
+were 42% of a fix and are now 82%, and reading 96,000 results one uncached load at a time (3.4 M) is now
+larger than all the navigation mathematics.
+
+Correctness. Both builds print the same fix, digit for digit, on all five snapshots (and on the synthetic one
+of `make soc-test`), because without contraction into fused multiply-adds the compiler emits the same sequence
+of IEEE operations, and the FPU and compiler-rt both round them correctly. The firmware's fix stays within
+0.71 micrometres of the host's, and 120 of 120 accelerator jobs are bit-exact, as before. Not used: the FPU's
+square-root instruction (the firmware keeps its own `f_sqrt`, 207 cycles against the instruction's 32, so that
+the two builds stay identical) and fused multiply-add.
+
+Cost (Yosys, XC7S50): the SoC with the FPU is 25,513 LUTs (78.3%), 18,700 flip-flops (28.7%), 46.5 BRAM36 and
+18 DSP48: 6,676 LUTs, 1,549 flip-flops and 12 DSP48 more. It still fits, with a fifth of the LUTs left. The
+core's logic-only longest path is 8.0 ns with the FPU and 7.8 ns without (the integer multiplier in both
+cases), so the assumed 50 MHz is neither more nor less justified than before: nothing here is placed, routed or
+timed.
 
 ## 6. Verification
 

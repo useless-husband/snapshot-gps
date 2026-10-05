@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.0 - 2026-10-06
+
+The SoC can use the core's new floating-point unit.
+
+- `hw/rv32` is rv32-pipeline at `dcf1080` (0.2.0: the F and D extensions behind the core's parameter `FPU`),
+  still copied unmodified; the SHA-256 list of `make check-rv32` covers the 12 new files.
+- `soc`, `soc_sim` and `soc_fpga` take a parameter `FPU` (default 0, the RV32IM SoC of 0.2.0);
+  `build/soc_sim_fd` is the simulated SoC with the FPU.
+- The firmware is also built with hardware double (`build/fw_fd`, `-march=rv32imfd -mabi=ilp32d
+  -ffp-contract=off`); its source is unchanged.
+- `make soc-test` and `make soc-real` run both configurations; `tools/fpu_compare.py` prints cycles by phase
+  and fails if the two fixes of a snapshot differ. `make fw-bench` measures the building blocks both ways.
+- Measured on five real snapshots: 56.1 M -> 28.6 M cycles per fix (1.97x), navigation solve 21.8 M -> 1.37 M
+  (15.9x), visibility prediction 7.15 M -> 0.44 M (16.2x); identical fixes; 120 of 120 accelerator jobs
+  bit-exact.
+- `make synth` also synthesises the SoC with the FPU: 25,513 LUTs (78.3% of the XC7S50), 18,700 flip-flops,
+  46.5 BRAM36, 18 DSP48E1 (18,882 / 17,151 / 46.5 / 6 without).
+- Results page, READMEs, report section 5.5 and the beginner's guide describe the comparison.
+
 ## 0.2.0 - 2026-10-05
 
 The project becomes a snapshot receiver on a chip (renamed from soft-gps to snapshot-gps; crate `snapgps`,

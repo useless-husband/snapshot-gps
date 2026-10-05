@@ -161,8 +161,16 @@ accelerator's bit-exact model. A job matches only if all seven numbers are ident
   CPU is the next bottleneck.
 * **A peak finder in hardware.** It would save the 3.8 M cycles the CPU spends reading results; kept out so that
   the firmware sees every power and the bit-exact check covers the whole result memory.
-* **A floating-point unit.** The obvious fix for the 21.8 M navigation cycles, but it would mean modifying the
-  owner's core, which this project reuses unmodified.
+* **A floating-point unit** was rejected for 0.2.0: the obvious fix for the 21.8 M navigation cycles, but it
+  would have meant modifying the owner's core, which this project reuses unmodified. It was then built where
+  it belongs, in rv32-pipeline (0.2.0, behind the core's parameter `FPU`), and 0.3.0 here copies that core
+  again, still unmodified, and builds the SoC and the firmware both ways (`soc` / `soc_sim` parameter `FPU`;
+  firmware objects in `build/fw` and `build/fw_fd`). The soft-float RV32IM configuration stays the default and
+  stays tested, because it is the smaller chip (18,882 against 25,513 LUTs) and the reference the hardware
+  double results are compared with: `make soc-test` and `make soc-real` run both and `tools/fpu_compare.py`
+  fails if the two fixes of a snapshot differ. The firmware is compiled with `-ffp-contract=off` and keeps its
+  own `f_sqrt` for exactly that reason; using FSQRT.D and fused multiply-add would save a little more and give
+  up the digit-for-digit comparison.
 
 ## Part 3: the reference receiver
 

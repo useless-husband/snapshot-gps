@@ -57,6 +57,27 @@ RAM):
 | time per fix | 1.12 s at an assumed 50 MHz (the core's logic-only critical path is 7.8 ns; nothing is timed after place and route) |
 | resources (Yosys, Spartan-7 XC7S50) | accelerator 9,554 LUTs, 13,390 FFs, 8 BRAM36, 2 DSP; whole SoC 18,882 LUTs (58%), 17,151 FFs (26%), 46.5 BRAM36 (62%), 6 DSP |
 
+**With the core's floating-point unit (0.3.0).** rv32-pipeline 0.2.0 gave the core an optional FPU (the RISC-V
+F and D extensions, parameter `FPU`). The SoC can be built either way, and `make soc-real` runs every snapshot
+on both: the soft-float firmware on the RV32IM SoC, and the same firmware source compiled with hardware double
+(`-march=rv32imfd -mabi=ilp32d`) on the SoC whose core has the FPU. Mean of the five real snapshots:
+
+| Phase | soft-float, RV32IM | hardware double, RV32IMFD | speed-up |
+|---|---:|---:|---:|
+| visibility prediction | 7,152,108 | 442,097 | 16.2x |
+| acquisition (accelerator jobs + reading results) | 27,112,304 | 26,708,100 | 1.02x |
+| ... of which the accelerator | 23,335,248 | 23,335,248 | 1.00x |
+| coarse-time navigation solve | 21,812,772 | 1,369,448 | 15.9x |
+| **total per fix** | **56,114,236** | **28,556,664** | **1.97x** |
+| time per fix at an assumed 50 MHz | 1.12 s | 0.57 s | |
+
+The CPU's own work drops from 32.8 M to 5.2 M cycles (6.3x); the fix as a whole is only twice as fast because
+the accelerator's 23.3 M cycles do not change and now are 82% of it. Both builds print the same fix, digit for
+digit (a*b+c is not contracted into fused multiply-adds, so the two perform the same IEEE operations), and all
+120 accelerator jobs stay bit-exact. The price: the SoC grows from 18,882 to 25,513 LUTs (78% of the XC7S50;
+it still fits), from 17,151 to 18,700 flip-flops and from 6 to 18 DSP48E1. The core's logic-only longest path
+is 8.0 ns with the FPU against 7.8 ns without (rv32-pipeline's estimate; no place and route here either).
+
 Benchmarks were measured on a shared Apple M5 (10 cores) while other jobs were running. The host pipeline needs
 about 19 ms of one core per 12 ms snapshot.
 
@@ -135,8 +156,10 @@ PASS
   `2 + 4000 + 20 x (199 + 12 x 4001 + 204) = 972,302` cycles for 12 ms; the testbench checks this formula
   exactly for every job.
 * **The SoC** is rv32-pipeline's core copied unmodified (`hw/rv32`, with the source commit and SHA-256 of every
-  file), the accelerator, an I/O responder and RAM. RV32IM has no floating-point unit, so the firmware's `double`
-  arithmetic comes from compiler-rt's soft-float builtins, built from source at a pinned LLVM commit. Double
+  file), the accelerator, an I/O responder and RAM. In the RV32IM configuration there is no floating-point
+  unit, so the firmware's `double` arithmetic comes from compiler-rt's soft-float builtins, built from source at
+  a pinned LLVM commit; with the core's FPU (`FPU=1`, see above) the same source is compiled to F/D
+  instructions and only the four conversions between `double` and 64-bit integers remain library calls. Double
   precision is needed: a satellite 26,000 km away must be placed to a millimetre (11 significant digits; `float`
   has 7). sin, cos, atan2 and sqrt are my own (`fw/fmath.c`, tested against the C library to 2-3 units in the
   last place).
@@ -170,8 +193,12 @@ PASS
   1.7) and 12 ms averages far less noise than tracking does.
 * **The clock may be off by at most about 3 minutes**, the position by about 200 km; beyond that the whole
   milliseconds cannot be reconstructed and no search over time hypotheses is attempted.
-* **Navigation in soft-float dominates the CPU time** (22 M cycles, 300 k per satellite geometry evaluation);
-  SnapperGPS sidesteps this by solving in the cloud. The CPU also reads the 4,000 results of every job one
+* **Navigation in soft-float dominates the CPU time** on the RV32IM configuration (22 M cycles, 300 k per
+  satellite geometry evaluation); SnapperGPS sidesteps this by solving in the cloud, and the core's FPU cuts it
+  to 1.4 M. With the FPU the accelerator is 82% of a fix, so the next gain would have to come from there (fewer
+  or shorter jobs), not from the CPU. The firmware does not use the FPU's square-root instruction or fused
+  multiply-add: its sqrt stays the C routine of the soft-float build so that both builds give identical results.
+  The CPU also reads the 4,000 results of every job one
   uncached load at a time (3.8 M cycles); a peak finder in hardware would remove that.
 
 ## Related work
@@ -207,7 +234,8 @@ make test          # Rust tests and the firmware maths (real-data tests say SKIP
 make data          # 1.1 GB recording + IGS files, SHA-256 checked, never committed
 make snap          # one snapshot fix;   make sweep: the whole experiment (~25 s)
 make hw-test       # lint, copied-CPU checksums, accelerator RTL vs the model, synthetic snapshot on the SoC
-make soc-real      # five real snapshots on the SoC;  make fw-bench: soft-float cycle costs
+make soc-real      # five real snapshots on the SoC, soft-float and with the FPU, and the comparison
+make fw-bench      # cycle costs of floating-point building blocks, soft-float and with the FPU
 make synth         # Yosys resource figures
 make page          # docs/results.html from out/ (make demo runs everything)
 ```

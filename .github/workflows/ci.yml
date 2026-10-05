@@ -73,7 +73,7 @@ jobs:
         run: make accel-test
       - name: synthetic snapshot through the whole SoC, checked against the host
         run: make soc-test
-      - name: soft-float cycle costs
+      - name: floating-point cycle costs, soft-float and with the FPU
         run: make fw-bench
       - uses: actions/upload-artifact@v4
         with:
@@ -81,9 +81,13 @@ jobs:
           path: |
             build/soc/synth/log.txt
             build/soc/synth/check.json
+            build/soc/synth/log_fd.txt
+            build/soc/synth/check_fd.json
+            out/soc/bench.txt
+            out/soc/bench_fd.txt
 
   synth:
-    name: Yosys synthesis for the XC7S50 (fails if the SoC does not fit)
+    name: Yosys synthesis for the XC7S50, without and with the FPU (fails if the SoC does not fit)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
