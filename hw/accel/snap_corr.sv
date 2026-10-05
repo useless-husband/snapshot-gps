@@ -18,13 +18,14 @@
 // code phases k0 .. k0+LANES-1 at once: the replica code is fed through a
 // LANES-bit shift register, so lane j sees the code delayed by j samples,
 // and every lane adds +-y[n] (one sample per cycle) into its own 16-bit I
-// and Q accumulators.  At the end of each millisecond the accumulators are
-// copied into a shadow shift chain, and one squarer turns them, one lane per
-// cycle, into I^2 + Q^2 that is added into the 32-bit result memory while
-// the lanes already integrate the next millisecond.
+// and Q accumulators.  At the end of each millisecond every lane copies its
+// accumulators into shadow registers, and one squarer reads them through a
+// LANES-to-1 multiplexer, one lane per cycle, and adds I^2 + Q^2 into the
+// 32-bit result memory while the lanes already integrate the next
+// millisecond.
 //
 // Cycle budget per job (N = NCHUNKS * SPM samples, P = ceil(SPM / LANES)):
-//   2 + SPM + P * (LANES - 1 + N + LANES + 5), one less if LANES does not
+//   2 + SPM + P * (LANES - 1 + N + NCHUNKS + LANES + 4), one less if LANES does not
 //   divide SPM (checked by hw/sim/accel_tb.cpp)
 //
 // Register map (byte offsets in the accelerator's window):
@@ -76,7 +77,7 @@ module snap_corr #(
 
     // ---------------------------------------------------------------- state
     localparam logic [2:0] S_IDLE = 3'd0, S_GEN = 3'd1, S_PRIME = 3'd2, S_STREAM = 3'd3,
-                           S_WAIT = 3'd4;
+                           S_GAP = 3'd4, S_WAIT = 3'd5;
     logic [2:0]  state;
     logic [5:0]  prn;
     logic [31:0] freq;
@@ -155,6 +156,10 @@ module snap_corr #(
         if (state == S_GEN) code_mem[gen_m] <= chip;
 
     // ------------------------------------------------- stream (stage A)
+    // S_PRIME shifts LANES-1 code bits into the lanes' shift register (and
+    // clears the accumulators); S_STREAM then issues one sample per cycle,
+    // with one S_GAP cycle after each millisecond in which the lanes hand
+    // their sums to the shadow registers and clear.
     logic [AW-1:0] k0;                         // first code phase of this pass
     logic [AW-1:0] ca;                         // code memory read address
     logic [15:0]   prime_cnt;
@@ -162,19 +167,16 @@ module snap_corr #(
     logic [AW-1:0] in_chunk;
     logic [3:0]    chunk;
     logic [31:0]   phase;
-    logic          a_step, a_samp, a_first, a_last;
-    logic [3:0]    a_chunk, a_sel;
-    logic [31:0]   a_phase;
+    logic          a_step, a_samp, a_gap, a_clr;
+    logic [3:0]    a_sel;
     logic          code_q;
     logic [31:0]   sword_q;
 
     assign a_step = state == S_PRIME || state == S_STREAM;
     assign a_samp = state == S_STREAM;
-    assign a_first = in_chunk == '0;
-    assign a_last = chunk == nch - 4'd1 && in_chunk == SPM_M1;
-    assign a_chunk = chunk;
+    assign a_gap = state == S_GAP;
+    assign a_clr = state == S_PRIME;
     assign a_sel = n[3:0];
-    assign a_phase = phase;
 
     always_ff @(posedge clk) begin
         code_q <= code_mem[ca];
@@ -182,7 +184,7 @@ module snap_corr #(
     end
 
     // ------------------------------------------------- stage B: wipe-off
-    logic        b_step, b_samp, b_first, b_last;
+    logic        b_step, b_samp, b_gap, b_clr;
     logic [3:0]  b_chunk, b_sel;
     logic [2:0]  b_ph;
     logic [31:0] b_bits;
@@ -209,25 +211,24 @@ module snap_corr #(
     end
 
     // ------------------------------------------------- stage C: lanes
-    logic        c_step, c_samp, c_first, c_last, c_code;
+    logic        c_step, c_samp, c_gap, c_clr, c_code;
     logic [3:0]  c_chunk;
     logic signed [15:0] c_y_i, c_y_q, c_n_i, c_n_q;
     logic [LANES-1:0]   sr;                    // sr[j] = code bit lane j+1 sees next
     logic [LANES-1:0]   lane_code;
-    logic [LANES*16-1:0] acc_i_flat, acc_q_flat;
 
     always_ff @(posedge clk) begin
         b_step <= a_step && !rst;
         b_samp <= a_samp && !rst;
-        b_first <= a_first;
-        b_last <= a_last;
-        b_chunk <= a_chunk;
+        b_gap <= a_gap && !rst;
+        b_clr <= a_clr && !rst;
+        b_chunk <= chunk - 4'd1;               // in S_GAP: the millisecond just finished
         b_sel <= a_sel;
-        b_ph <= a_phase[31:29];
+        b_ph <= phase[31:29];
         c_step <= b_step && !rst;
         c_samp <= b_samp && !rst;
-        c_first <= b_first;
-        c_last <= b_last;
+        c_gap <= b_gap && !rst;
+        c_clr <= (b_gap || b_clr) && !rst;
         c_chunk <= b_chunk;
         c_code <= code_q;
         c_y_i <= {{13{yi[2]}}, yi};
@@ -238,25 +239,38 @@ module snap_corr #(
     end
     assign lane_code = {sr[LANES-2:0], c_code};
 
+    // lane j: accumulators for code phase k0 + j (cleared with the
+    // flip-flops' synchronous reset), and a shadow copy of the last complete
+    // millisecond that the dump unit reads through a multiplexer
+    logic [LANES*16-1:0] sh_i_flat, sh_q_flat;
     genvar j;
     generate
         for (j = 0; j < LANES; j++) begin : g_lane
-            logic signed [15:0] ai, aq;
-            always_ff @(posedge clk)
-                if (c_samp) begin
-                    ai <= (c_first ? 16'sd0 : ai) + (lane_code[j] ? c_n_i : c_y_i);
-                    aq <= (c_first ? 16'sd0 : aq) + (lane_code[j] ? c_n_q : c_y_q);
+            logic signed [15:0] ai, aq, si, sq;
+            always_ff @(posedge clk) begin
+                if (c_clr) begin
+                    ai <= 16'sd0;
+                    aq <= 16'sd0;
+                end else if (c_samp) begin
+                    ai <= ai + (lane_code[j] ? c_n_i : c_y_i);
+                    aq <= aq + (lane_code[j] ? c_n_q : c_y_q);
                 end
-            assign acc_i_flat[j*16 +: 16] = ai;
-            assign acc_q_flat[j*16 +: 16] = aq;
+                if (c_gap) begin
+                    si <= ai;
+                    sq <= aq;
+                end
+            end
+            assign sh_i_flat[j*16 +: 16] = si;
+            assign sh_q_flat[j*16 +: 16] = sq;
         end
     endgenerate
 
-    // ------------------------------------------- shadow chain and dump unit
-    logic                shadow_load, flush_pending;
-    logic [3:0]          load_chunk, flush_chunk, dump_chunk;
-    logic [LANES*16-1:0] sh_i, sh_q;
+    // ------------------------------------------------------- dump unit
+    // After each gap: LANES cycles, one lane per cycle: power = I^2 + Q^2,
+    // written (first millisecond) or added into result[k0 + lane].
+    localparam int LW = $clog2(LANES);
     logic                dump_busy;
+    logic [3:0]          dump_chunk;
     logic [15:0]         dump_j;
     logic [AW:0]         dump_k;
     logic                d1_valid, d1_first;
@@ -265,45 +279,27 @@ module snap_corr #(
     logic signed [15:0]  di, dq;
     logic signed [31:0]  pi, pq;
 
-    always_comb begin
-        shadow_load = 1'b0;
-        load_chunk = c_chunk - 4'd1;
-        if (flush_pending) begin
-            shadow_load = 1'b1;
-            load_chunk = flush_chunk;
-        end else if (c_samp && c_first && c_chunk != 4'd0) begin
-            shadow_load = 1'b1;
-        end
-    end
-
     assign dump_k = {1'b0, k0} + dump_j[AW:0];
     assign dump_raddr = dump_k < SPM_W ? dump_k[AW-1:0] : '0;
-    assign di = sh_i[15:0];
-    assign dq = sh_q[15:0];
+    assign di = sh_i_flat[dump_j[LW-1:0]*16 +: 16];
+    assign dq = sh_q_flat[dump_j[LW-1:0]*16 +: 16];
     assign pi = di * di;
     assign pq = dq * dq;
 
     always_ff @(posedge clk) begin
         if (rst) begin
-            flush_pending <= 1'b0;
             dump_busy <= 1'b0;
             d1_valid <= 1'b0;
         end else begin
-            flush_pending <= c_samp && c_last;
-            if (c_samp && c_last) flush_chunk <= c_chunk;
             d1_valid <= dump_busy && dump_k < SPM_W;
             d1_first <= dump_chunk == 4'd0;
             d1_addr <= dump_raddr;
             d1_p <= pi + pq;
-            if (shadow_load) begin
-                sh_i <= acc_i_flat;
-                sh_q <= acc_q_flat;
+            if (c_gap) begin
                 dump_busy <= 1'b1;
                 dump_j <= 16'd0;
-                dump_chunk <= load_chunk;
+                dump_chunk <= c_chunk;
             end else if (dump_busy) begin
-                sh_i <= {16'd0, sh_i[LANES*16-1:16]};
-                sh_q <= {16'd0, sh_q[LANES*16-1:16]};
                 dump_j <= dump_j + 16'd1;
                 if (dump_j == LANES_M1) dump_busy <= 1'b0;
             end
@@ -354,7 +350,7 @@ module snap_corr #(
                     end
                 end
                 S_GEN: if (!gen_init) begin
-                    gen_acc <= gen_step ? gen_next - SPM[AW:0] : gen_next;
+                    gen_acc <= gen_step ? gen_next - SPM_W : gen_next;
                     gen_m <= gen_m + 1'b1;
                     if (gen_m == SPM_M1) begin
                         state <= S_PRIME;
@@ -380,12 +376,13 @@ module snap_corr #(
                     if (in_chunk == SPM_M1) begin
                         in_chunk <= '0;
                         chunk <= chunk + 4'd1;
+                        state <= S_GAP;
                     end else begin
                         in_chunk <= in_chunk + 1'b1;
                     end
-                    if (a_last) state <= S_WAIT;
                 end
-                S_WAIT: if (!b_samp && !c_samp && !flush_pending && !shadow_load && !dump_busy && !d1_valid) begin
+                S_GAP: state <= chunk == nch ? S_WAIT : S_STREAM;
+                S_WAIT: if (!b_step && !c_step && !b_gap && !c_gap && !dump_busy && !d1_valid) begin
                     if ({1'b0, k0} + LANES_W >= SPM_W) begin
                         state <= S_IDLE;
                         done <= 1'b1;
@@ -402,8 +399,6 @@ module snap_corr #(
         end
     end
 
-
     logic unused;
-    assign unused = &{1'b0, io_addr[1:0], a_phase[28:0], b_bits[31:2], sr[LANES-1], ca_init[AW],
-                      ca_init_next[AW]};
+    assign unused = &{1'b0, io_addr[1:0], b_bits[31:2], sr[LANES-1], ca_init[AW], ca_init_next[AW]};
 endmodule

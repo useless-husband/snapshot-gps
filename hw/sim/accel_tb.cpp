@@ -113,7 +113,7 @@ int main(int argc, char **argv)
         uint32_t status = bus_read(0x00), cycles = bus_read(0x10);
         uint64_t passes = (spm + lanes - 1) / lanes;
         // the last pass ends a cycle early when its upper lanes lie beyond SPM
-        uint64_t budget = 2 + spm + passes * (lanes - 1 + (uint64_t)nch * spm + lanes + 5) - (spm % lanes ? 1 : 0);
+        uint64_t budget = 2 + spm + passes * (lanes - 1 + (uint64_t)nch * (spm + 1) + lanes + 4) - (spm % lanes ? 1 : 0);
         std::vector<uint32_t> exp = read_hex(dir + "/expect_" + std::to_string(idx) + ".hex");
         int bad = 0;
         uint32_t peak = 0, peak_k = 0;

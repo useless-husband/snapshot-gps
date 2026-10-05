@@ -1,0 +1,6 @@
+# Yosys synthesis of the correlator accelerator alone for the Spartan-7 XC7S50.
+# Run from the repository root: make synth
+read_verilog -defer -sv hw/accel/ca_gen.sv hw/accel/snap_corr.sv
+synth_xilinx -family xc7 -top snap_corr
+tee -q -o build/synth/accel/stat.txt stat -tech xilinx
+tee -q -o build/synth/accel/utilization.json stat -json
