@@ -230,7 +230,7 @@ build/soc_sim: $(SOC_SIM_RTL) hw/rv32/rtl/rv_defs.svh hw/sim/soc_main.cpp
 soc-test: build build/soc_sim build/fw/fw.elf
 	$(BIN) soc-prep --out build/soc/synth --synthetic 1
 	$(call ELF2HEX,build/soc/synth)
-	./build/soc_sim +program=build/soc/synth/ram.hex > build/soc/synth/log.txt
+	./build/soc_sim --max-cycles 300000000 +program=build/soc/synth/ram.hex > build/soc/synth/log.txt
 	$(BIN) soc-check --dir build/soc/synth --log build/soc/synth/log.txt --json build/soc/synth/check.json
 
 # five real 12 ms one-bit snapshots through the SoC (needs `make data`);

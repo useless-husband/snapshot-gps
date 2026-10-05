@@ -105,6 +105,39 @@ fn ctn_drops_a_wrong_code_phase() {
 }
 
 #[test]
+fn sat_geom_agrees_with_the_signal_generator() {
+    // The generator computes the light time independently, in an inertial
+    // frame with exact orbit evaluations (src/synth.rs); with the atmosphere
+    // switched off in both, the transmit times must agree to a millimetre.
+    let (sig_cfg, ephs) = {
+        let (_, sc) = synthetic(45.0, 3);
+        let ephs: Vec<Ephemeris> = sc.sats.iter().map(|s| s.eph.clone()).collect();
+        (
+            SynthConfig {
+                iono: None,
+                tropo: false,
+                ..sc
+            },
+            ephs,
+        )
+    };
+    let truth = geodetic_to_ecef(rx());
+    let no_atm = CtnConfig {
+        iono: None,
+        tropo: false,
+        ..CtnConfig::default()
+    };
+    for n in [0.0, 30_000.0] {
+        let t = true_time(n);
+        for (i, e) in ephs.iter().enumerate() {
+            let g = sat_geom(e, &RxFrame::new(truth), t, &no_atm);
+            let d = (g.t_sv - sig_cfg.true_t_sv(i, n)) * C;
+            assert!(d.abs() < 1e-3, "PRN {} at sample {n}: {d} m", e.prn);
+        }
+    }
+}
+
+#[test]
 fn ctn_needs_five_satellites() {
     let truth = geodetic_to_ecef(rx());
     let ephs = visible_constellation(rx(), WEEK, START_SOW, 10.0, 4);

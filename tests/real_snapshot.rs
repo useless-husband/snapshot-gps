@@ -15,6 +15,7 @@ use snapgps::snapshot::experiment::displaced_prior;
 use snapgps::snapshot::process;
 use std::path::Path;
 
+/// Point SNAPGPS_CTTC at the .dat file to use another location.
 const REC: &str = "data/2013_04_04_GNSS_SIGNAL_at_CTTC_SPAIN/2013_04_04_GNSS_SIGNAL_at_CTTC_SPAIN.dat";
 const NAV: &str = "data/brdc0940.13n";
 /// The full receiver's mean position over the 100 s (`make real`).
@@ -25,8 +26,9 @@ const T0_COARSE: f64 = 368_603.0;
 
 #[test]
 fn real_snapshots_one_bit() {
-    if !Path::new(REC).exists() || !Path::new(NAV).exists() {
-        eprintln!("SKIPPED: {REC} or {NAV} not found (run `make data`)");
+    let rec = std::env::var("SNAPGPS_CTTC").unwrap_or_else(|_| REC.to_string());
+    if !Path::new(&rec).exists() || !Path::new(NAV).exists() {
+        eprintln!("SKIPPED: {rec} or {NAV} not found (run `make data`)");
         return;
     }
     let fe = FrontEnd {
@@ -34,7 +36,7 @@ fn real_snapshots_one_bit() {
         fs: 4e6,
         f_if: 0.0,
     };
-    let sig = Signal::open(Path::new(REC), fe, 0).unwrap();
+    let sig = Signal::open(Path::new(&rec), fe, 0).unwrap();
     let text = std::fs::read_to_string(NAV).unwrap();
     let all = parse_rinex_nav(&text);
     let iono = parse_rinex_iono(&text).map(|(alpha, beta)| IonoParams { alpha, beta });
