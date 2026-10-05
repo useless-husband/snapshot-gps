@@ -1,0 +1,7 @@
+# Yosys synthesis of the whole SoC with the core's FPU (RV32IMFD core + accelerator
+# + 128 KiB RAM) for the
+# Spartan-7 XC7S50.  Run from the repository root: make synth
+read_verilog -defer -sv -Ihw/rv32/rtl hw/rv32/rtl/decoder.sv hw/rv32/rtl/alu.sv hw/rv32/rtl/regfile.sv hw/rv32/rtl/lsu_align.sv hw/rv32/rtl/csr_file.sv hw/rv32/rtl/bpred.sv hw/rv32/rtl/divider.sv hw/rv32/rtl/mem_arbiter.sv hw/rv32/rtl/icache.sv hw/rv32/rtl/dcache.sv hw/rv32/rtl/fp_decoder.sv hw/rv32/rtl/fp_unpack.sv hw/rv32/rtl/fp_roundup.sv hw/rv32/rtl/fp_denorm.sv hw/rv32/rtl/fp_round.sv hw/rv32/rtl/fp_f2i.sv hw/rv32/rtl/fp_misc.sv hw/rv32/rtl/fp_ds_step.sv hw/rv32/rtl/fp_divsqrt.sv hw/rv32/rtl/fp_fma.sv hw/rv32/rtl/fpu.sv hw/rv32/rtl/fp_regfile.sv hw/rv32/rtl/core_pipe.sv hw/accel/ca_gen.sv hw/accel/snap_corr.sv hw/soc/soc.sv hw/soc/soc_fpga.sv hw/soc/soc_fpga_fd.sv
+synth_xilinx -family xc7 -top soc_fpga_fd
+tee -q -o build/synth/soc_fd/stat.txt stat -tech xilinx
+tee -q -o build/synth/soc_fd/utilization.json stat -json

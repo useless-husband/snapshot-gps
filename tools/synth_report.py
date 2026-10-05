@@ -98,9 +98,23 @@ def main():
     print("\nFor comparison, the rv32-pipeline repository's report gives 9,305 LUTs, 3,759 flip-flops, "
           "6.5 BRAM36 and 4 DSP48E1 for the same core synthesised alone (another Yosys version, and no "
           "surrounding logic to optimise against).")
+    # the same SoC with the core's floating-point unit (FPU = 1)
+    fd = load("build/synth/soc_fd/utilization.json")
+    f, fcore, fpu = fd("soc_fpga_fd"), fd("core_pipe"), fd("fpu")
+    print("\n## Whole SoC with the floating-point unit (RV32IMFD core + accelerator + 128 KiB RAM)\n")
+    print(table("SoC with FPU", f))
+    print("\n| Block (including its sub-blocks) | LUT | FF | BRAM36 | DSP |\n|---|---:|---:|---:|---:|")
+    for name, t in [("SoC (everything below)", f), ("rv32-pipeline core with caches and FPU", fcore),
+                    ("... of which the FPU block", fpu), ("correlator accelerator", fd("snap_corr"))]:
+        print(f"| {name} | {t['lut']:,} | {t['ff']:,} | {t['bram']:g} | {t['dsp']} |")
+    print(f"\nThe FPU costs the SoC {f['lut'] - s['lut']:,} LUTs, {f['ff'] - s['ff']:,} flip-flops and "
+          f"{f['dsp'] - s['dsp']} DSP48E1 (the 53 x 53-bit significand multiplier).")
     over = [k for k in ("lut", "ff", "bram", "dsp") if s[k] > XC7S50[k]]
-    if over:
-        print(f"\nDOES NOT FIT: {over}", file=sys.stderr)
+    over_fd = [k for k in ("lut", "ff", "bram", "dsp") if f[k] > XC7S50[k]]
+    print("Both configurations fit the XC7S50." if not over and not over_fd else
+          f"**Does not fit the XC7S50**: without FPU {over or 'fits'}, with FPU {over_fd or 'fits'}.")
+    if over or over_fd:
+        print(f"\nDOES NOT FIT: {over} {over_fd}", file=sys.stderr)
         return 1
     return 0
 

@@ -17,17 +17,36 @@ Also: 1,689 CARRY4. The lanes' accumulators and shadow registers are most of the
 
 | SoC | Used | XC7S50 | Share |
 |---|---:|---:|---:|
-| LUTs (logic + LUTRAM) | 18,882 | 32,600 | 57.9% |
+| LUTs (logic + LUTRAM) | 18,837 | 32,600 | 57.8% |
 | Flip-flops | 17,151 | 65,200 | 26.3% |
 | Block RAM (36 Kb units) | 46.5 | 75 | 62.0% |
 | DSP48E1 | 6 | 120 | 5.0% |
 
 | Block (including its sub-blocks) | LUT | FF | BRAM36 | DSP |
 |---|---:|---:|---:|---:|
-| SoC (everything below) | 18,882 | 17,151 | 46.5 | 6 |
-| rv32-pipeline core with caches | 9,183 | 3,759 | 6.5 | 4 |
-| correlator accelerator | 9,536 | 13,390 | 8 | 2 |
+| SoC (everything below) | 18,837 | 17,151 | 46.5 | 6 |
+| rv32-pipeline core with caches | 9,098 | 3,759 | 6.5 | 4 |
+| correlator accelerator | 9,576 | 13,390 | 8 | 2 |
 | on-chip RAM, 128 KiB | 17 | 1 | 32 | 0 |
 | I/O responder and bus mux | 146 | 1 | 0 | 0 |
 
 For comparison, the rv32-pipeline repository's report gives 9,305 LUTs, 3,759 flip-flops, 6.5 BRAM36 and 4 DSP48E1 for the same core synthesised alone (another Yosys version, and no surrounding logic to optimise against).
+
+## Whole SoC with the floating-point unit (RV32IMFD core + accelerator + 128 KiB RAM)
+
+| SoC with FPU | Used | XC7S50 | Share |
+|---|---:|---:|---:|
+| LUTs (logic + LUTRAM) | 25,513 | 32,600 | 78.3% |
+| Flip-flops | 18,700 | 65,200 | 28.7% |
+| Block RAM (36 Kb units) | 46.5 | 75 | 62.0% |
+| DSP48E1 | 18 | 120 | 15.0% |
+
+| Block (including its sub-blocks) | LUT | FF | BRAM36 | DSP |
+|---|---:|---:|---:|---:|
+| SoC (everything below) | 25,513 | 18,700 | 46.5 | 18 |
+| rv32-pipeline core with caches and FPU | 15,818 | 5,308 | 6.5 | 16 |
+| ... of which the FPU block | 5,451 | 1,093 | 0 | 12 |
+| correlator accelerator | 9,532 | 13,390 | 8 | 2 |
+
+The FPU costs the SoC 6,676 LUTs, 1,549 flip-flops and 12 DSP48E1 (the 53 x 53-bit significand multiplier).
+Both configurations fit the XC7S50.

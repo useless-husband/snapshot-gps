@@ -142,7 +142,7 @@ hw-lint:
 	$(VERILATOR) --lint-only -Wall -Wno-PINCONNECTEMPTY -Ihw/rv32/rtl --top-module soc_sim $(SOC_SIM_RTL)
 	$(VERILATOR) --lint-only -Wall -Wno-PINCONNECTEMPTY -Ihw/rv32/rtl --top-module soc_sim -GFPU=1 $(SOC_SIM_RTL)
 	$(VERILATOR) --lint-only -Wall -Wno-PINCONNECTEMPTY -Ihw/rv32/rtl --top-module soc_fpga $(SOC_RTL) hw/soc/soc_fpga.sv
-	$(VERILATOR) --lint-only -Wall -Wno-PINCONNECTEMPTY -Ihw/rv32/rtl --top-module soc_fpga -GFPU=1 $(SOC_RTL) hw/soc/soc_fpga.sv
+	$(VERILATOR) --lint-only -Wall -Wno-PINCONNECTEMPTY -Ihw/rv32/rtl --top-module soc_fpga_fd $(SOC_RTL) hw/soc/soc_fpga.sv hw/soc/soc_fpga_fd.sv
 	@echo "hw-lint: verilator -Wall clean (the core's unconnected debug ports are allowed)"
 
 # ------------------------------------------------------------------ firmware
@@ -314,8 +314,9 @@ soc-real: build build/soc_sim build/soc_sim_fd build/fw/fw.elf build/fw_fd/fw.el
 # ---------------------------------------------------------------- synthesis
 .PHONY: synth
 synth:
-	mkdir -p build/synth/accel build/synth/soc
+	mkdir -p build/synth/accel build/synth/soc build/synth/soc_fd
 	yosys -q -l build/synth/accel/yosys.log hw/synth/accel.ys
 	yosys -q -l build/synth/soc/yosys.log hw/synth/soc.ys
+	yosys -q -l build/synth/soc_fd/yosys.log hw/synth/soc_fd.ys
 	python3 tools/synth_report.py > hw/synth/report.md
 	@cat hw/synth/report.md

@@ -144,10 +144,10 @@ def clean(mutated_file):
     same second as the source is restored would otherwise be reused."""
     gone = []
     if mutated_file.startswith("hw/"):
-        gone = ["build/accel_tb", "build/accel_tb_l128", "build/soc_sim", "build/vm_accel", "build/vm_accel_l128",
-                "build/vm_soc"]
+        gone = ["build/accel_tb", "build/accel_tb_l128", "build/soc_sim", "build/soc_sim_fd", "build/vm_accel",
+                "build/vm_accel_l128", "build/vm_soc", "build/vm_soc_fd"]
     elif mutated_file.startswith("fw/"):
-        gone = ["build/fw", "build/fmath_test"]
+        gone = ["build/fw", "build/fw_fd", "build/fmath_test"]
     for g in gone:
         p = os.path.join(ROOT, g)
         if os.path.isdir(p):
