@@ -47,7 +47,7 @@ jobs:
 
   hardware:
     name: accelerator RTL vs model, SoC simulation with the firmware
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
