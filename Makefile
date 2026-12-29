@@ -140,7 +140,7 @@ accel-test: build/accel_tb build/accel_tb_l128 build/vectors/jobs.txt
 hw-lint:
 	$(VERILATOR) --lint-only -Wall --top-module snap_corr $(ACCEL_RTL)
 	$(VERILATOR) --lint-only -Wall -Wno-PINCONNECTEMPTY -Ihw/rv32/rtl --top-module soc_sim $(SOC_SIM_RTL)
-	$(VERILATOR) --lint-only -Wall -Wno-PINCONNECTEMPTY -Ihw/rv32/rtl --top-module soc_sim -GFPU=1 $(SOC_SIM_RTL)
+	$(VERILATOR) --lint-only -Wall -Wno-PINCONNECTEMPTY -Ihw/rv32/rtl --top-module soc_sim "-GFPU=1'b1" $(SOC_SIM_RTL)
 	$(VERILATOR) --lint-only -Wall -Wno-PINCONNECTEMPTY -Ihw/rv32/rtl --top-module soc_fpga $(SOC_RTL) hw/soc/soc_fpga.sv
 	$(VERILATOR) --lint-only -Wall -Wno-PINCONNECTEMPTY -Ihw/rv32/rtl --top-module soc_fpga_fd $(SOC_RTL) hw/soc/soc_fpga.sv hw/soc/soc_fpga_fd.sv
 	@echo "hw-lint: verilator -Wall clean (the core's unconnected debug ports are allowed)"
@@ -278,7 +278,7 @@ build/soc_sim: $(SOC_SIM_RTL) hw/rv32/rtl/rv_defs.svh hw/sim/soc_main.cpp
 build/soc_sim_fd: $(SOC_SIM_RTL) hw/rv32/rtl/rv_defs.svh hw/sim/soc_main.cpp
 	rm -rf build/vm_soc_fd
 	mkdir -p build/vm_soc_fd
-	$(VERILATOR) $(VFLAGS) -Ihw/rv32/rtl -GFPU=1 -Mdir build/vm_soc_fd --top-module soc_sim $(SOC_SIM_RTL)
+	$(VERILATOR) $(VFLAGS) -Ihw/rv32/rtl "-GFPU=1'b1" -Mdir build/vm_soc_fd --top-module soc_sim $(SOC_SIM_RTL)
 	$(call VCXX,vm_soc_fd) hw/sim/soc_main.cpp -o $@ -lpthread
 
 .PHONY: soc-test soc-real
